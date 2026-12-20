@@ -4,12 +4,12 @@
 
 | 구분 | 정식 예시 | 베타 예시 |
 | --- | --- | --- |
-| Gradle `versionName` | `0.1.6` | `0.1.7-beta.1` |
-| Git 태그 | `v0.1.6` | `v0.1.7-beta.1` |
+| Gradle `versionName` | `0.1.7` | `0.1.8-beta.1` |
+| Git 태그 | `v0.1.7` | `v0.1.8-beta.1` |
 | GitHub Pre-release | 끔 | 켬 |
-| 설치 파일 | `MOA-Android-0.1.6-arm64.apk` | `MOA-Android-0.1.7-beta.1-arm64.apk` |
+| 설치 파일 | `MOA-Android-0.1.7-arm64.apk` | `MOA-Android-0.1.8-beta.1-arm64.apk` |
 
-`versionCode`는 정식과 베타를 합쳐 **이전에 배포한 모든 값보다 크게** 지정합니다. 예를 들어 0.1.6이 7이면 0.1.7-beta.1은 8, 다음 0.1.7은 9입니다. 같은 번호의 정식은 그 번호의 모든 베타보다 높습니다. 예전 채널로 돌아와도 현재 앱보다 낮은 버전은 제안하지 않습니다.
+`versionCode`는 정식과 베타를 합쳐 **이전에 배포한 모든 값보다 크게** 지정합니다. 예를 들어 0.1.7이 8이면 0.1.8-beta.1은 9, 다음 0.1.8은 10입니다. 같은 번호의 정식은 그 번호의 모든 베타보다 높습니다. 예전 채널로 돌아와도 현재 앱보다 낮은 버전은 제안하지 않습니다.
 
 ## 파일 준비
 
@@ -37,7 +37,7 @@ python tools/stage-release.py
 공개할 커밋과 태그가 대상 저장소에 올라간 뒤 [GitHub CLI의 릴리스 생성 명령](https://cli.github.com/manual/gh_release_create)으로 초안을 만듭니다. 아래 예시는 배포용 네 파일만 명시합니다. 추가 고지와 소스는 검토에 따라 초안에 첨부합니다.
 
 ```powershell
-$version = '0.1.6'
+$version = '0.1.7'
 $tag = "v$version"
 $repo = 'sidetool/moa-android'
 $stem = ".generated/release/$tag/MOA-Android-$version"

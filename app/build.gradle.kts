@@ -11,8 +11,8 @@ android {
         applicationId = namespace
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.1.6"
+        versionCode = 8
+        versionName = "0.1.7"
         ndk { abiFilters += providers.gradleProperty("moaAbi").orNull?.let { listOf(it) } ?: listOf("arm64-v8a", "x86_64") }
     }
     compileOptions {

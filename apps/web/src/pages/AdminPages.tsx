@@ -36,6 +36,7 @@ import { refreshLibrary } from "../api/library";
 import { keepTabInDialog } from "../lib/dialog-focus";
 import { TYPE_LABEL, cx, fileSize } from "../lib/format";
 import { AppUpdateSettings } from "../features/updates/AppUpdate";
+import { SetupGuideEntry } from "../features/setup/SetupGuide";
 
 function FolderPicker({ onPick, onClose }: { onPick: (path: string, type: MediaType, label: string) => Promise<void>; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -295,13 +296,29 @@ function ProfileSettingsPage() {
     { value: "about", label: "정보", group: "", icon: <Info size={18} />, scope: "MOA Android · 업데이트, 크레딧과 라이선스" }
   ];
   // Older addresses keep working after categories were merged.
-  const aliases: Record<string, string> = { "subtitle-advanced": "subtitles", "playback-advanced": "playback", updates: "about", device: "controls" };
+  const aliases: Record<string, string> = { "subtitle-advanced": "subtitles", "playback-advanced": "playback", updates: "about", device: "controls", tmdb: "library" };
   const requested = pathname === "/settings/tabs" ? "tabs" : aliases[hash.slice(1)] ?? hash.slice(1);
   // Narrow screens open on the category list; wide screens always show a category beside it.
   const chosen = categories.find(item => item.value === requested);
   const current = chosen ?? categories[0];
   const category = current.value;
   useEffect(() => { window.scrollTo(0, 0); }, [category]);
+  // Section links such as the setup guide's TMDB shortcut land on that card once settings have loaded.
+  // Content above the card (library folders, scan state) can arrive after the first jump and push it down,
+  // so the panel's size changes keep the card in place until the user scrolls, touches or presses a key.
+  const loaded = !!settings.data;
+  useEffect(() => {
+    const target = loaded && hash.length > 1 ? document.getElementById(`settings-${hash.slice(1)}`) : null;
+    if (!target) return;
+    const align = () => target.scrollIntoView({ block: "start" });
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(target.closest(".settings-panel") ?? target);
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const release = () => { observer.disconnect(); for (const type of inputs) window.removeEventListener(type, release, true); };
+    for (const type of inputs) window.addEventListener(type, release, { capture: true, passive: true });
+    return release;
+  }, [hash, category, loaded, admin]);
   const categoryPath = (value: string) => `/settings#${value}`;
   const saveSettings = useSaveSettings();
   const { save, feedback } = useSettingSaveFeedback(saveSettings);
@@ -376,7 +393,7 @@ function ProfileSettingsPage() {
         {row("다른 소스 시즌 모아보기", "작품 상세의 시즌 메뉴에 다른 소스에 있는 정규 시즌까지 모아 순서대로 보여줘요. 시즌을 찾는 동안 목록이 늦게 채워질 수 있어요.", <Toggle label="다른 소스 시즌 모아보기" checked={device.seasonSwitcher} onChange={value => setPref("seasonSwitcher", value)} />, "seasonSwitcher")}
         {row("작품 묶기", "여러 소스의 같은 작품을 카드 하나로 합쳐 보여줘요. 끄면 소스별 결과를 그대로 보여줘요.", <Toggle label="작품 묶기" checked={device.titleGrouping} onChange={value => setPref("titleGrouping", value)} />, "titleGrouping")}
       </div></section>}
-      {category === "about" && <><AppUpdateSettings /><AboutPage embedded /></>}
+      {category === "about" && <><AppUpdateSettings /><SetupGuideEntry /><AboutPage embedded /></>}
       {category === "tabs" && <>
         <section className="settings-group">
           <ResumeSceneSetting checked={s.showResumeScene !== false} save={showResumeScene => saveSettings({ showResumeScene })} />
@@ -386,7 +403,7 @@ function ProfileSettingsPage() {
       {category === "tabs" && <><RecommendationSettings enabled={s.recommendationsEnabled !== false} anilist={s.anilistRecommendationsEnabled === true}
         onChange={patch => void save(patch, "recommendations")} />{feedback("recommendations")}</>}
       {admin && category === "sources" && <SourcesPage embedded />}
-      {admin && category === "library" && <><LibraryPage embedded /><section className="settings-group"><h2>작품 정보</h2><div className="settings-card"><CatalogRefreshSettings /><TmdbSettings /><YouTubeSettings /><KobisSettings /></div><p className="settings-hint">This product uses the TMDB API but is not endorsed or certified by TMDB.</p></section></>}
+      {admin && category === "library" && <><LibraryPage embedded /><section className="settings-group" id="settings-tmdb"><h2>작품 정보</h2><div className="settings-card"><CatalogRefreshSettings /><TmdbSettings /><YouTubeSettings /><KobisSettings /></div><p className="settings-hint">This product uses the TMDB API but is not endorsed or certified by TMDB.</p></section></>}
       {admin && category === "subtitle-library" && <><SubtitleLibrarySettings /><SubtitleMemorySettings /></>}
       {admin && category === "plugins" && <WebsitePlugins admin />}
       {admin && category === "translation" && <><TranslationSettings /><section className="settings-group"><h2>요청 설정</h2><div className="settings-card"><RequestControls /></div></section></>}

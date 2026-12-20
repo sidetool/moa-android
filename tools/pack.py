@@ -44,9 +44,14 @@ with ZipFile(ASSETS / 'runtime.zip', 'w', ZIP_DEFLATED, compresslevel=6) as out:
         if not folder.is_dir():
             raise FileNotFoundError(folder)
         for base, dirs, files in os.walk(folder):
+            # Some upstream packages ship IDE settings, git hooks and examples.
+            # Only prune dependency metadata, never the app's web assets.
             dirs[:] = sorted(x for x in dirs if x != 'node_modules' and
-                             (not package or x not in {'test','tests','__tests__','benchmark','benchmarks','examples','.github','.git'}))
+                             (not package or (not x.startswith('.') and x not in
+                              {'test','tests','__tests__','benchmark','benchmarks','example','examples'})))
             for name in sorted(files):
+                if package and name.startswith('.'):
+                    continue
                 if name.endswith(('.map','.node','.exe','.ts','.mts','.cts')) or name in ('.DS_Store','Thumbs.db'):
                     continue
                 file = Path(base) / name
@@ -82,6 +87,11 @@ with ZipFile(ASSETS / 'runtime.zip', 'w', ZIP_DEFLATED, compresslevel=6) as out:
     for name in ['LICENSE','NOTICE','THIRD_PARTY_NOTICES.md','docs/THIRD-PARTY-SOURCES.md']:
         out.write(name, 'web/licenses/' + name)
     tree('LICENSES', 'web/licenses/LICENSES')
+    # Android uses the portable build, whose bundled libraries differ from the
+    # Linux packages listed in the upstream application's notices.
+    sharp_wasm, = versions['@img/sharp-wasm32']
+    for name in ('LICENSE', 'README.md', 'versions.json'):
+        out.write(sharp_wasm / name, 'web/licenses/sharp-wasm32/' + name)
     for component in ['native', 'media', 'archives', 'shorts']:
         folder = Path('.generated') / component / 'licenses'
         if folder.is_dir():

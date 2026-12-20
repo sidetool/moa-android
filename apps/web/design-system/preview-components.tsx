@@ -6,6 +6,7 @@ import { EpisodeRefreshButton } from '../src/features/title/EpisodeRefresh';
 import { DownloadStatusLine, EpisodeDownloadButton, MovieDownloadButton } from '../src/features/title/ServerSave';
 import { MemoryRouter } from 'react-router-dom';
 import { AppUpdateNoticeView, AppUpdateSettingsView } from '../src/features/updates/AppUpdate';
+import { SetupGuideView } from '../src/features/setup/SetupGuide';
 import type { AppUpdateCommand, AppUpdatePhase, AppUpdateState } from '../src/lib/app-update';
 import type { DownloadJob } from '@moa/shared';
 import { PlayerShortcutSettings } from '../src/features/settings/PlayerShortcutSettings';
@@ -333,6 +334,16 @@ export function AppUpdatePreview() {
     <div className="app-update-preview"><AppUpdateNoticeView state={state} send={send} /></div>
     <p className="preview-status" role="status">{log || '버튼을 누르면 Android로 보낼 명령을 여기에 보여 드려요.'}</p>
   </div></MemoryRouter>;
+}
+
+/** Opens the two-page first-run guide. Leaving or a shortcut only reports what the app would do. */
+export function SetupGuidePreview() {
+  const [open, setOpen] = useState(false), [log, setLog] = useState('');
+  return <div className="preview-stack">
+    <div className="preview-row"><span>첫 실행 안내</span><Button onClick={() => { setLog(''); setOpen(true); }}>시작 가이드 열기</Button></div>
+    <p className="preview-status" role="status">{log || '닫거나 건너뛰면 완료로 기록하고, 바로가기는 해당 설정 위치를 열어요.'}</p>
+    {open && <SetupGuideView onClose={() => { setOpen(false); setLog('완료로 기록하고 닫음'); }} onOpen={path => { setOpen(false); setLog(`완료로 기록하고 ${path} 열기`); }} />}
+  </div>;
 }
 
 export function NumberStepperPreview() {

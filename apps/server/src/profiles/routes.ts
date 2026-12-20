@@ -80,7 +80,17 @@ export function registerProfileRoutes(app: FastifyInstance, { db, pins, recommen
     });
     return reply.code(204).send();
   });
-  app.get('/api/profiles', async req => db.all('SELECT * FROM profiles WHERE account_id=? ORDER BY created_at,id', req.moaAccount.id).map(toProfile));
+  app.get('/api/profiles', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const rows = db.all(`SELECT p.*, EXISTS (
+      SELECT 1 FROM admin_settings WHERE key='setup-guide-pending' AND value=p.id
+    ) AS setup_pending FROM profiles p WHERE account_id=? ORDER BY created_at,id`, req.moaAccount.id);
+    return rows.map(row => ({ ...toProfile(row), needsSetup: Boolean(row.setup_pending) }));
+  });
+  app.post('/api/device/setup/complete', async req => {
+    db.run("DELETE FROM admin_settings WHERE key='setup-guide-pending' AND value=?", profile(req));
+    return { ok: true };
+  });
   app.patch('/api/profiles/:id', { schema: { params: idParams(), body: object(profileFields) } }, async (req, reply) => {
     const id = params(req).id;
     const body = req.body as Partial<Pick<Profile, 'name' | 'avatar'>>;

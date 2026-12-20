@@ -14,6 +14,7 @@ import { useNavigation, tabPath } from "../lib/navigation";
 import { resumeSceneEnabled } from '../player/playback/resume-scene';
 import { HomePlugins } from '../features/plugins/WebsitePlugins';
 import { RecommendationRow } from '../features/catalog/RecommendationRow';
+import { FirstRunGuide } from '../features/setup/SetupGuide';
 
 export function HomePage({ localOnly = false }: { localOnly?: boolean }) {
   const account = useMe().data;
@@ -38,6 +39,7 @@ export function HomePage({ localOnly = false }: { localOnly?: boolean }) {
   // Something to resume opens the banner at once; remote picks join behind it without moving the first slide.
   const heroPending = pending || (installed.length ? feed.pending && !resuming.length : home.isPending);
   return <div className="home">
+    {!localOnly && tabId === 'home' && <FirstRunGuide />}
     <div className="section-chips no-scrollbar" aria-label="콘텐츠 탭">
       {tabs.map(t => <NavLink key={t.id} to={tabPath(t.id)} end className={({ isActive }) => cx('chip', isActive && 'is-active')}>{t.name}</NavLink>)}
     </div>

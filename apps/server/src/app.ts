@@ -87,6 +87,9 @@ export async function buildApp(overrides: Partial<Config> = {}, logger = true, s
     const id = randomUUID();
     db.run("INSERT INTO profiles(id,name,color,kids,created_at,account_id) VALUES(?,?,?,0,?,'local')",
       id, '나', 'violet', new Date().toISOString());
+    // Opt in only while creating the device's first profile. Existing installations
+    // have no marker and must not be interrupted when they upgrade.
+    db.run("INSERT OR REPLACE INTO admin_settings(key,value) VALUES('setup-guide-pending',?)", id);
     db.run('INSERT INTO settings VALUES(?,?)', id, JSON.stringify({
       hardwareTranscoding: false, ...(cfg.shortsExtractor && { shortsPlayback: 'native' }),
     }));

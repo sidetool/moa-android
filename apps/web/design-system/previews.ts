@@ -4,7 +4,7 @@ import { AndroidShortsPreview } from './android-shorts-preview';
 import { ConnectionPattern } from './preview-components';
 import type { ComponentType } from 'react';
 import { AnimeSchedulePreview } from './anime-schedule-preview';
-import { TitleOverviewPreview, CatalogRefreshPattern, ButtonsPreview, ConfirmationPreview, DownloadVisibilityPreview, DownloadProgressPreview, AppUpdatePreview, FeedbackPreview, SourceInstallPattern, FieldsPreview, FilterPattern, FormPattern, NextEpisodeLeadPattern, NumberStepperPreview, PlaybackExperimentsPreview, PlayerFeedbackPreview, PlayerQualityPreview, PlayerShortcutsPreview, SegmentedPreview, SelectPreview, SheetPreview, SubtitleCompatibilityPreview, SubtitleTimingPreview, TogglePreview, EpisodeMarksPreview, ActionMenuPreview } from './preview-components';
+import { TitleOverviewPreview, CatalogRefreshPattern, ButtonsPreview, ConfirmationPreview, DownloadVisibilityPreview, DownloadProgressPreview, AppUpdatePreview, SetupGuidePreview, FeedbackPreview, SourceInstallPattern, FieldsPreview, FilterPattern, FormPattern, NextEpisodeLeadPattern, NumberStepperPreview, PlaybackExperimentsPreview, PlayerFeedbackPreview, PlayerQualityPreview, PlayerShortcutsPreview, SegmentedPreview, SelectPreview, SheetPreview, SubtitleCompatibilityPreview, SubtitleTimingPreview, TogglePreview, EpisodeMarksPreview, ActionMenuPreview } from './preview-components';
 
 // Markdown selects registered components without evaluating source code.
 export const previews: Record<string, ComponentType> = {
@@ -34,6 +34,7 @@ export const previews: Record<string, ComponentType> = {
   'download-visibility': DownloadVisibilityPreview,
   'download-progress': DownloadProgressPreview,
   'app-update': AppUpdatePreview,
+  'setup-guide': SetupGuidePreview,
   'number-stepper': NumberStepperPreview,
   'next-episode-lead': NextEpisodeLeadPattern,
   'continue-art': ContinueArtPreview,

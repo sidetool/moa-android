@@ -14,6 +14,8 @@ export interface Page<T> { refreshing?: boolean; items: T[]; page: number; hasNe
 /* ---------- Profiles ---------- */
 
 export interface Profile {
+  /** First launch of a newly provisioned device. Absent on older installations. */
+  needsSetup?: boolean;
   hasPin?: boolean;
   avatar?: string | null;
   id: string;
@@ -25,6 +27,7 @@ export interface Profile {
 }
 export const PROFILE_COLORS = ["red", "blue", "green", "amber", "violet", "teal"] as const;
 // GET    /api/profiles                 -> Profile[]          (no profile header needed)
+// POST   /api/device/setup/complete    -> { ok: true }      (idempotent, including skip)
 // POST   /api/profiles                 { name, color?, kids? } -> Profile
 // PATCH  /api/profiles/:id             { name?, color?, kids? } -> Profile
 // DELETE /api/profiles/:id             -> 204

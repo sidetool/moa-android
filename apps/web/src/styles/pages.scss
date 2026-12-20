@@ -990,6 +990,44 @@ p.remote-status-body { display: flex; align-items: center; gap: 10px; }
 .update-release .update-download-bar { margin: 8px 0 4px; }
 /* One plain line of the release's first change. Long text ends with an ellipsis instead of growing the notice. */
 .update-notice-summary { display: block; margin-top: 2px; overflow: hidden; color: var(--text-3); font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+
+/* First-run guide. Two short pages that swipe sideways inside a modal dialog, with dots and a skip button on every page. */
+.setup-guide[open] { display: flex; flex-direction: column; width: min(440px, calc(100% - 24px)); overflow: hidden; }
+.setup-guide-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-3) 0 var(--space-6); }
+.setup-guide-track { display: flex; flex: 1 1 auto; min-height: 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; }
+.setup-guide-page { display: flex; flex: 0 0 100%; flex-direction: column; align-items: flex-start; gap: var(--space-3); min-width: 0; padding: var(--space-5) var(--space-6) var(--space-4); overflow-y: auto; scroll-snap-align: start; scroll-snap-stop: always; }
+/* Korean lines break between words. A single word wider than the line still wraps instead of overflowing. */
+.setup-guide-page h3, .setup-guide-page p, .setup-guide-link { word-break: keep-all; overflow-wrap: break-word; }
+.setup-guide-page h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; color: var(--text); font-size: 1.25rem; }
+.setup-guide-page p { margin: 0; color: var(--text-2); line-height: var(--line-body); text-wrap: pretty; }
+.setup-guide-tag { padding: 0 8px; border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-pill); color: var(--text-3); font-size: .75rem; font-weight: 500; line-height: 1.6; }
+.setup-guide-art { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--radius-l); background: var(--surface-1); color: var(--accent); }
+.setup-guide-link { margin-top: var(--space-2); max-width: 100%; }
+.setup-guide .setup-guide-foot { justify-content: space-between; row-gap: var(--space-2); }
+.setup-guide-dots { display: flex; flex: 1 0 100%; order: -1; justify-content: center; gap: var(--space-1); }
+.setup-guide-dot { display: grid; place-items: center; width: 32px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.setup-guide-dot::before { content: ""; width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--hairline-strong); transition: width var(--motion-normal) var(--ease), background-color var(--motion-normal) var(--ease); }
+.setup-guide-dot.is-active::before { width: 20px; background: var(--accent); }
+.setup-guide-dot:focus-visible { outline: 2px solid var(--focus-color); outline-offset: -2px; border-radius: var(--radius-pill); }
+/* The guide covers the page, so the update notice waits behind it instead of sitting on top of the backdrop. */
+body:has(.setup-guide[open]) .update-notice { visibility: hidden; }
+@media (max-width: 360px) {
+  .setup-guide-head { padding-left: var(--space-4); }
+  .setup-guide-page { padding: var(--space-4) var(--space-4) var(--space-3); }
+  .setup-guide .setup-guide-foot { padding-inline: var(--space-4); }
+}
+/* Short landscape screens such as a phone on its side. The icon goes, spacing tightens, the dots sit between
+   the two buttons and the page scrolls when its text still does not fit. */
+@media (max-height: 480px) {
+  .setup-guide[open] { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - var(--space-4)); }
+  .setup-guide-head { padding: var(--space-1) var(--space-2) 0 var(--space-4); }
+  .setup-guide-art { display: none; }
+  .setup-guide-page { gap: var(--space-2); padding: 0 var(--space-4) var(--space-2); }
+  .setup-guide-page h3 { font-size: 1.05rem; }
+  .setup-guide-link { margin-top: 0; }
+  .setup-guide .setup-guide-foot { flex-wrap: nowrap; padding: var(--space-2) var(--space-4); }
+  .setup-guide-dots { flex: 0 0 auto; order: 0; }
+}
 .setting .update-release-summary { overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 .update-release-meta { margin: 0 0 12px; color: var(--text-3); font-size: .86rem; }
 .update-details { border-top: 1px solid var(--hairline); padding: 0 18px; }

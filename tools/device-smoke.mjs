@@ -42,6 +42,12 @@ try {
   assert.equal((await app.inject({ method: 'DELETE', url: '/api/profiles/' + profile.id })).statusCode, 404);
   assert.equal((await call('PATCH', '/api/profiles/' + profile.id, {name: 'Local'})).name, 'Local');
   const headers = { 'x-moa-profile': profile.id };
+  assert.equal(profile.needsSetup, true);
+  const complete = '/api/device/setup/complete';
+  assert.equal((await app.inject({ method: 'POST', url: complete })).statusCode, 401);
+  assert.equal((await call('GET', '/api/profiles'))[0].needsSetup, true);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await call('POST', complete, undefined, headers), { ok: true });
+  assert.equal((await call('GET', '/api/profiles'))[0].needsSetup, false);
   const manifest = { apiVersion: 2, id: 'offline-check', name: 'Offline', version: '1.0.0',
     description: 'Local smoke', placements: ['app','detail'], permissions: ['catalog.modify','ui'],
     hooks: ['catalog.transform'], connect: [] };

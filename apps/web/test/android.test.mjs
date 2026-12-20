@@ -13,6 +13,7 @@ import { connectDeviceCast } from '../src/player/casting/device-cast.ts';
 import { deviceCueTop, deviceSubtitleLayout, deviceSubtitlePaint, visibleVideoBox } from '../src/player/subtitles/subtitle-layout.ts';
 import { downloadGroupMeter, downloadMeter, downloadPercent, downloadPollInterval, downloadRatio } from '../src/lib/download-progress.ts';
 import { appUpdatePercent, appUpdateSnapshot, readAppUpdateState, releaseSummary, sendAppUpdate, subscribeAppUpdate } from '../src/lib/app-update.ts';
+import { SETUP_STEPS, firstRunAction, markSetupGuideSeen, pageFromScroll, setupGuideSeen } from '../src/lib/setup-guide.ts';
 
 // Exercise the WebView boundary without a device, network or private fixtures.
 beforeEach(() => {
@@ -695,4 +696,37 @@ test('the notice summary is one plain line of the first change, or nothing', () 
   assert.equal([...long].length, 90);
   assert.ok(long.endsWith('…'));
   assert.equal(releaseSummary('- javascript:alert(1) 안전'), '안전');
+});
+
+test('the start guide is two short pages, repository then TMDB, each opening its settings place', () => {
+  assert.deepEqual(SETUP_STEPS.map(step => [step.id, step.link]), [['sources', '/settings#sources'], ['tmdb', '/settings#tmdb']]);
+  for (const step of SETUP_STEPS) assert.doesNotMatch(`${step.title} ${step.body} ${step.action}`, /플러그인|YouTube|KOBIS/);
+  assert.equal(pageFromScroll(0, 360), 0);
+  assert.equal(pageFromScroll(170, 360), 0);
+  assert.equal(pageFromScroll(190, 360), 1);
+  assert.equal(pageFromScroll(9999, 360), 1);
+  assert.equal(pageFromScroll(-40, 360), 0);
+  assert.equal(pageFromScroll(200, 0), 0);
+});
+
+test('the start guide opens only for a fresh setup and never again once seen on this device', t => {
+  assert.equal(firstRunAction(undefined, false), 'none');
+  assert.equal(firstRunAction(false, false), 'none');
+  assert.equal(firstRunAction(true, false), 'open');
+  assert.equal(firstRunAction(true, true), 'record');
+  const store = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)),
+  } });
+  assert.equal(setupGuideSeen(), false);
+  markSetupGuideSeen();
+  assert.equal(setupGuideSeen(), true);
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('blocked'); } });
+  assert.doesNotThrow(markSetupGuideSeen);
+  assert.equal(setupGuideSeen(), false);
 });
