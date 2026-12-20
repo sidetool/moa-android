@@ -1,0 +1,294 @@
+import { catalogReadOptions } from '../api/catalog-refresh';
+import { SourceFilters, useSourceFilters } from '../features/sources/SourceFilters';
+import { sourcePage, parseSelection } from '../features/sources/source-browse';
+import { memo, useCallback, useEffect, useId, useState } from 'react';
+import { useInfiniteQuery, useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { sourceInstallError, type InstallAction, type InstallFailure, type InstallRequest } from '../features/sources/source-install';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ChevronRight, Plus, Radio, RefreshCw, Search, Settings2, Trash2, Tv, X } from 'lucide-react';
+import type { BrowseSelection, MediaCard, MediaType, Page, SourcePreference, SourcePreload, SourceRemovalImpact, SourceRemovalResult, VideoSource } from '@moa/shared';
+import { api, ApiError, currentProfileId, sized } from '../lib/api';
+import { useMe } from '../api/queries';
+import { Button, ButtonLink, EmptyState, IconButton, ScrollLoader, SegmentedControl, Select, Skeleton, Spinner, Toggle } from '../components/ui';
+import { LandscapeCard, PosterCard } from '../components/Cards';
+import { Row, RowSkeleton } from '../components/Row';
+import { cx } from '../lib/format';
+
+export const useSources = () => useQuery({ queryKey: ['sources'], queryFn: () => api<VideoSource[]>('/sources') });
+const path = (id: string) => `/sources/${encodeURIComponent(id)}`;
+const message = '소스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+function useSourcePage(source: VideoSource, mode: string, q = '') {
+  return useQuery({ ...catalogReadOptions, queryKey: ['source-page',source.id,mode,q,currentProfileId()], queryFn: ({ signal }) => api<Page<MediaCard>>(`${path(source.id)}/browse?mode=${mode}&q=${encodeURIComponent(q)}`, { signal }), staleTime: 5 * 60_000, retry: false });
+}
+export function SourceRow({ source, type }: { source: VideoSource; type?: MediaType }) {
+  const page = useSourcePage(source,'popular');
+  if (page.isPending) return <RowSkeleton />;
+  if (page.isError) return <section className="source-row-error"><h2>{source.name}</h2><span>{message}</span><button className="text-btn" onClick={() => void page.refetch()}>다시 시도</button></section>;
+  const items = page.data.items.filter(c => !type || c.type === type);
+  if (!items.length) return null;
+  return <Row row={{ id: source.id, title: source.name, kind: 'media', layout: source.live ? 'landscape' : 'poster', items: items.slice(0,20), more: { path: path(source.id) } }} />;
+}
+export function SourceSearch({ source, query }: { source: VideoSource; query: string }) {
+  const page = useSourcePage(source,'search',query);
+  return <section className="search-group"><h2>{source.name}{page.data && <small>{page.data.items.length}</small>}</h2>
+    {page.isPending ? <RowSkeleton /> : page.isError ? <p className="search-error">{message} <button className="text-btn" onClick={() => void page.refetch()}>다시 시도</button></p> : page.data.items.length ? <div className="grid">{page.data.items.map(card => <PosterCard key={card.id} card={card} />)}</div> : <p className="source-muted">검색 결과가 없습니다.</p>}
+  </section>;
+}
+export function SourceBrowsePage() {
+  const navigate = useNavigate();
+  const { id = '' } = useParams();
+  const sources = useSources(), source = sources.data?.find(s => s.id === id);
+  const admin = useMe().data?.role === 'admin';
+  const [params,setParams] = useSearchParams();
+  const term = params.get('q')?.trim() || '';
+  const [input,setInput] = useState(term);
+  useEffect(() => setInput(term), [term,id]);
+  const schema = useSourceFilters(source?.enabled ? id : '');
+  const rawFilters = params.get('filters');
+  const selection = parseSelection(rawFilters);
+  const [draft,setDraft] = useState<BrowseSelection | undefined>(selection);
+  useEffect(() => setDraft(selection), [rawFilters,id]);
+  const mode = term || selection?.filters?.length ? 'search' : params.get('mode') === 'latest' ? 'latest' : 'popular';
+  const setMode = (mode: 'popular' | 'latest' | 'search') => setParams({ mode }, { replace: true });
+  const query = useInfiniteQuery({ ...catalogReadOptions, queryKey: ['source-browse',id,mode,term,selection,currentProfileId()], initialPageParam: 1, queryFn: ({ pageParam, signal }) => sourcePage(id,mode,term,pageParam,selection,signal), getNextPageParam: last => last.hasNextPage ? last.page + 1 : undefined, enabled: Boolean(source?.enabled), staleTime: 5 * 60_000, retry: false });
+  const items = [...new Map(query.data?.pages.flatMap(p => p.items).map(item => [item.id,item]) || []).values()];
+  const modes = ([{ value: 'popular', label: '인기' }, { value: 'latest', label: '최신' }] as const).filter(({ value }) => schema.data?.availableModes.includes(value));
+  return <div className="page-pad"><header className="page-head"><button type="button" className="text-btn" onClick={() => window.history.state?.idx > 0 ? navigate(-1) : navigate("/", { replace: true })}><ArrowLeft size={16}/>뒤로</button><h1>{source?.name || '소스'}</h1></header>
+    <form className="source-search-form" role="search" onSubmit={e => { e.preventDefault(); const next = new URLSearchParams(params); next.set('q',input.trim()); setParams(next, { replace: true }); }}><label className="field"><span>{source?.name || '이 소스'}에서 검색</span><input type="search" aria-label="이 소스에서 검색" placeholder="작품 제목" maxLength={200} value={input} onChange={e => setInput(e.target.value)}/></label><Button type="submit" variant="primary">검색</Button>{term && <Button type="button" onClick={() => {const next = new URLSearchParams(params); next.delete('q'); setParams(next, { replace: true });}}>검색 지우기</Button>}</form>
+    <div className="source-toolbar"><SegmentedControl label="목록 정렬" value={mode} options={modes} onChange={setMode} /><Button icon={<RefreshCw size={16}/>} onClick={() => void query.refetch()} disabled={query.isFetching}>새로고침</Button></div>
+    {rawFilters && !selection && <p role="alert">저장된 필터 주소를 읽을 수 없습니다. <button className="text-btn" onClick={() => { const next=new URLSearchParams(params); next.delete('filters'); setParams(next, { replace: true }); }}>조건 초기화</button></p>}
+    <details className="browse-filters"><summary>필터와 정렬{selection?.filters?.length ? ' · 적용 중' : ''}</summary>{schema.data ? <SourceFilters schema={schema.data} value={draft} onChange={setDraft} actions={<Button variant="primary" onClick={() => { const next=new URLSearchParams(params); if(draft) next.set('filters',JSON.stringify(draft)); else next.delete('filters'); setParams(next, { replace: true }); }}>조건 적용</Button>} /> : <p>{schema.isPending ? '불러오는 중…' : '필터를 불러오지 못했습니다.'}</p>}</details>
+    {term && <p className="source-muted">“{term}” 검색 결과 · {items.length}개{query.hasNextPage ? " 이상" : ""}</p>}
+    {sources.isSuccess && !source?.enabled ? <EmptyState title={admin ? "소스를 켜 주세요" : "지금은 쓸 수 없는 소스예요"} body={admin ? undefined : "이 소스를 끄거나 지웠어요."} action={admin ? <ButtonLink to="/sources">소스 관리</ButtonLink> : undefined} /> : query.isPending ? <RowSkeleton /> : <><div className={cx("grid", source?.live && "live-grid")}>{items.map(card => source?.live ? <LandscapeCard card={card} key={card.id}/> : <PosterCard card={card} key={card.id}/>)}</div>{query.isError && <EmptyState title="목록을 불러오지 못했습니다" body={rawFilters ? "확장 업데이트로 조건이 달라졌을 수 있습니다. 필터를 초기화하거나 다시 선택해 주세요." : message} action={<Button onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>다시 시도</Button>} />}{!items.length && !query.isError && <EmptyState title="표시할 작품이 없습니다"/>}<ScrollLoader hasMore={query.hasNextPage} loading={query.isFetching} failed={query.isError} onLoad={query.fetchNextPage} /></>}
+  </div>;
+}
+/** Mirrors the server's host preference keys; everything else belongs to the extension. */
+const HOST_PREFERENCES = new Set(['__moa_proxy','__moa_browser']);
+function Preferences({ source }: { source: VideoSource }) {
+  const query = useQuery({ queryKey: ['source-preferences',source.id], queryFn: () => api<SourcePreference[]>(`${path(source.id)}/preferences`), retry: false });
+  const [changes,setChanges] = useState<Record<string,unknown>>({});
+  const client = useQueryClient();
+  const save = useMutation({ mutationFn: () => api<SourcePreference[]>(`${path(source.id)}/preferences`, { method: 'PATCH', body: changes }), onSuccess: data => { client.setQueryData(['source-preferences',source.id],data); setChanges({}); void client.invalidateQueries({ queryKey: ['source-page',source.id] }); void client.invalidateQueries({ queryKey: ['source-browse',source.id] }); } });
+  // Host options are stored by MOA, not the extension; they share the guest renderer and save request.
+  const guest = query.data?.filter(p => !HOST_PREFERENCES.has(p.key)), host = query.data?.filter(p => HOST_PREFERENCES.has(p.key)), hostHeading = useId();
+  const field = (p: SourcePreference) => { const value = changes[p.key] ?? p.value; const set = (v: unknown) => { save.reset(); setChanges(old => ({ ...old,[p.key]:v })); }; const id = `pref-${p.key}`, hint = p.summary ? `${id}-hint` : undefined; return <div className={cx('field', p.disabled && 'is-disabled')} key={p.key}><label htmlFor={id}>{p.title}</label>
+      {p.kind === 'boolean' ? <input disabled={p.disabled} aria-describedby={hint} id={id} type="checkbox" checked={Boolean(value)} onChange={e => set(e.target.checked)}/> : p.kind === 'select' ? <Select disabled={p.disabled} aria-describedby={hint} id={id} aria-label={p.title} value={String(value ?? '')} onChange={value => set(p.choices?.find(c => String(c.value) === value)?.value)} options={(p.choices ?? []).map(c => ({value:String(c.value),label:c.label}))} /> : p.kind === 'multi-select' ? <div>{p.choices?.map(c => <label className="source-choice" key={String(c.value)}><input disabled={p.disabled} type="checkbox" checked={Array.isArray(value) && value.includes(String(c.value))} onChange={e => set(e.target.checked ? [...(Array.isArray(value) ? value : []),String(c.value)] : (Array.isArray(value) ? value : []).filter(v => v !== String(c.value)))}/>{c.label}</label>)}</div> : <input disabled={p.disabled} aria-describedby={hint} id={id} type={p.secret ? 'password' : 'text'} value={String(value ?? '')} placeholder={p.configured ? '저장된 값 유지' : p.key === '__moa_proxy' ? '기본 프록시 사용' : ''} autoComplete="off" spellCheck={p.key === '__moa_proxy' ? false : undefined} onChange={e => set(e.target.value)}/>}
+      {p.summary && <small id={hint}>{p.summary}</small>}
+    </div>; };
+  return <div className="source-preferences">
+    {query.isPending && <Skeleton className="folder-sk"/>}
+    {query.isError && <p role="alert">설정을 불러오지 못했습니다. <button className="text-btn" onClick={() => void query.refetch()}>다시 시도</button></p>}
+    {guest?.map(field)}
+    {guest?.length === 0 && <p className="source-muted">확장 자체 설정이 없는 소스입니다.</p>}
+    {!!host?.length && <section className="source-host-preferences" aria-labelledby={hostHeading}>
+      <div><h3 id={hostHeading}>연결</h3><p>확장 자체 설정과 별개로 MOA가 이 소스의 요청에 적용합니다.</p></div>
+      {host.map(field)}
+    </section>}
+    {!!query.data?.length && <Button variant="primary" disabled={!Object.keys(changes).length || save.isPending} onClick={() => save.mutate()}>{save.isPending ? '저장 중…' : '설정 저장'}</Button>}
+    {save.isError && <p role="alert">{save.error instanceof ApiError && save.error.code === 'invalid-proxy-address' ? '프록시 주소를 확인해 주세요. http://, https://, socks5:// 형식만 쓸 수 있습니다.' : '설정을 저장하지 못했습니다.'}</p>}{save.isSuccess && <p role="status">저장했습니다.</p>}
+  </div>;
+}
+const LANG_LABEL: Record<string, string> = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', 'zh-hans': '중국어 간체', 'zh-hant': '중국어 번체', es: '스페인어', fr: '프랑스어', de: '독일어', pt: '포르투갈어', ru: '러시아어', id: '인도네시아어', th: '태국어', vi: '베트남어', ar: '아랍어', it: '이탈리아어', tr: '튀르키예어', all: '다국어', multi: '다국어' };
+const langLabel = (lang: string) => LANG_LABEL[lang.toLowerCase()] ?? lang.toUpperCase();
+const sameName = (name: string) => name.trim().toLowerCase();
+
+/** The extension's own icon; the generic symbol stays until it loads and comes back if it is missing or broken. */
+function SourceIcon({ source }: { source: VideoSource }) {
+  // Keyed by URL so a new icon starts over without an effect racing a cached image's load event.
+  const [result, setResult] = useState<{ url: string; state: 'loaded' | 'failed' } | null>(null);
+  const state = source.iconUrl && result?.url === source.iconUrl ? result.state : 'loading';
+  const setState = (next: 'loaded' | 'failed') => { if (source.iconUrl) setResult({ url: source.iconUrl, state: next }); };
+  const icon = source.iconUrl && state !== 'failed' ? sized(source.iconUrl, 104) : undefined;
+  return <span className={cx('source-symbol', state === 'loaded' && icon && 'has-icon')}>
+    {(!icon || state !== 'loaded') && (source.live ? <Radio size={24}/> : <Tv size={24}/>)}
+    {icon && <img src={icon} alt="" width={52} height={52} loading="lazy" decoding="async" draggable={false}
+      onLoad={event => setState(event.currentTarget.naturalWidth ? 'loaded' : 'failed')} onError={() => setState('failed')}/>}
+  </span>;
+}
+
+function SourcePreloadControls({ sourceId }: { sourceId: string }) {
+  const client = useQueryClient(), key = ['source-preload', sourceId];
+  const url = `/admin/sources/${encodeURIComponent(sourceId)}/preload`;
+  const status = useQuery({ queryKey: key, queryFn: () => api<SourcePreload>(url), refetchInterval: query => query.state.data?.state === 'running' ? 1000 : false });
+  const operation = useMutation({ mutationFn: (method: 'POST' | 'DELETE') => api<SourcePreload>(url, { method }), onSuccess: data => client.setQueryData(key, data) });
+  const data = status.data, running = data?.state === 'running';
+  const states = { idle: '저장된 목록', running: '불러오는 중', completed: '완료', cancelled: '중지됨', limited: '제한에 도달함', failed: '불러오지 못함' };
+  return <div className="source-preload">
+    <div><b>목록 미리 불러오기</b><small>소스가 제공하는 목록을 저장합니다. 회차와 영상은 다운로드하지 않습니다.</small>{data && <small role="status">{states[data.state]} · {data.cachedItems.toLocaleString()}개{data.pages > 0 && ` · ${data.pages}페이지`}</small>}</div>
+    <Button disabled={operation.isPending || status.isPending || status.isError} onClick={() => operation.mutate(running ? 'DELETE' : 'POST')}>{running ? '중지' : '목록 저장'}</Button>
+    {(operation.isError || status.isError) && <p className="settings-error" role="alert">{operation.error instanceof ApiError && operation.error.code === 'source-preload-busy' ? '다른 소스의 목록 저장이 끝난 뒤 다시 시도해 주세요.' : '목록 저장 상태를 확인하지 못했습니다.'}</p>}
+  </div>;
+}
+
+function refreshSource(client: QueryClient, id: string) {
+  for (const queryKey of [['source-filters', id], ['tab-source', id], ['source-browse', id], ['source-page', id], ['home']]) {
+    void client.invalidateQueries({ queryKey });
+  }
+  return client.invalidateQueries({ queryKey: ['sources'] });
+}
+
+const SourceEntry = memo(function SourceEntry({ source, duplicateName = false, selected, onSelect, installing, failure, onInstall, clearFailure }: {
+  source: VideoSource; duplicateName?: boolean; selected: boolean; onSelect: (id: string, checked: boolean) => void;
+  installing?: InstallAction; failure?: InstallFailure; onInstall: (request: InstallRequest) => void; clearFailure: () => void;
+}) {
+  const client = useQueryClient();
+  const [settings,setSettings] = useState(false);
+  const [removing,setRemoving] = useState(false);
+  const configure = useMutation({
+    mutationFn: (body: Record<string, string | boolean>) => api<VideoSource>(path(source.id), { method: 'PATCH', body }),
+    onMutate: () => { if (failure) clearFailure(); },
+    onSuccess: () => refreshSource(client, source.id),
+  });
+  const busy = configure.isPending || !!installing;
+  const errorId = useId();
+  const error = sourceInstallError(source, failure);
+  function install(action: InstallAction) {
+    if (client.isMutating({ mutationKey: ['source-install'], predicate: m => (m.state.variables as InstallRequest).id === source.id })) return;
+    configure.reset();
+    const { id, repository, version, installedVersion } = source;
+    onInstall({ id, repository, version, installedVersion, action });
+  }
+  const maintenance=useMutation({mutationFn:(action:'check'|'rollback')=>api<VideoSource>(`${path(source.id)}/${action}`,{method:'POST'}),onSuccess:async()=>{await client.invalidateQueries({queryKey:['sources']});await client.invalidateQueries({queryKey:['source-filters',source.id]});await client.invalidateQueries({queryKey:['source-browse',source.id]});await client.invalidateQueries({queryKey:['tab-source',source.id]});}});
+  const healthText:Record<string,string>={'timeout':'응답 시간 초과','access-denied':'접근 제한 또는 인증 확인 필요','connection-failed':'네트워크·프록시 연결 실패','unsupported':'지원되지 않는 확장 기능','source-error':'소스 응답 오류','preparation-required':'APK를 다시 준비해야 합니다'};
+  const action = source.installed ? 'update' : 'install';
+  const label = source.installed ? '업데이트' : '설치';
+  return <article className="source-entry"><div className="source-entry-main">{source.installed ? <input className="selection-checkbox" type="checkbox" aria-label={`${source.name} 선택`} checked={selected} onChange={event => onSelect(source.id, event.target.checked)} /> : <span className="selection-placeholder" aria-hidden="true" />}<SourceIcon source={source}/><div className="source-description"><h2>{source.name}{source.lang && (duplicateName || !['ko', 'kor'].includes(source.lang.toLowerCase())) && <span className="source-lang" title={`언어: ${source.lang}`}>{langLabel(source.lang)}</span>}</h2><p>{source.live ? '실시간 방송' : source.type === 'anime' ? '애니메이션' : '영화 · 시리즈'}<span> · {source.installedVersion || source.version}{source.kind==='aniyomi-apk'?' · APK':''}</span></p></div><div className="source-actions">
+    {source.enabled && <ButtonLink to={path(source.id)} icon={<ChevronRight size={16}/>}>둘러보기</ButtonLink>}
+    {(!source.installed || source.installedVersion !== source.version) && <Button disabled={busy} variant={source.installed ? 'secondary' : 'primary'}
+      aria-busy={installing === action} aria-describedby={error && failure?.action === action ? errorId : undefined}
+      onClick={() => install(action)}>
+      {installing === action ? `${label} 중…` : label}
+    </Button>}
+    {source.installed && <><Toggle label={`${source.name} 사용`} checked={source.enabled} disabled={busy} onChange={enabled => configure.mutate({ enabled })} /><button className="icon-btn" aria-label={`${source.name} 설정`} aria-expanded={settings} onClick={() => setSettings(v => !v)}><Settings2 size={20}/></button></>}
+  </div></div>
+  {settings && source.installed && <div className="source-maintenance"><div className="source-actions">{source.enabled && <Button disabled={maintenance.isPending} onClick={()=>maintenance.mutate('check')}>{maintenance.isPending && maintenance.variables==='check'?'연결 확인 중…':'연결 확인'}</Button>}{source.kind==='aniyomi-apk' && source.health?.code==='preparation-required' && <Button disabled={busy} aria-describedby={error && failure?.action === 'prepare' ? errorId : undefined} onClick={() => install('prepare')}>{installing === 'prepare' ? '준비 중…' : '다시 준비'}</Button>}{source.rollbackVersion && <Button disabled={maintenance.isPending} onClick={()=>maintenance.mutate('rollback')}>이전 버전 {source.rollbackVersion} 복원</Button>}</div>{source.health && <p role="status">{source.health.ok?'최근 소스 요청 정상':healthText[source.health.code || ''] || '소스 응답 오류'} · {new Date(source.health.checkedAt).toLocaleString('ko-KR')}</p>}<small className="source-origin">{source.repository}</small><Button variant="ghost" className="btn-danger" icon={<Trash2 size={16} />} onClick={() => setRemoving(true)}>소스 삭제</Button>{maintenance.isError && <p role="alert">작업하지 못했습니다. 잠시 후 다시 시도해 주세요.</p>}</div>}
+  {error && <p className="search-error" role="alert" id={errorId}>{error}</p>}
+  {configure.isError && <p className="search-error" role="alert">소스 설정을 저장하지 못했어요. 다시 시도해 주세요.</p>}
+  {removing && <RemoveSourcesSheet sources={[source]} onClose={()=>setRemoving(false)}/>}
+  {settings && source.enabled && <div className="source-settings"><div className="source-toolbar"><label>기본 분류 <Select aria-label="기본 분류" value={source.type} disabled={busy} onChange={value => configure.mutate({ type: value })} options={[{value:'series',label:'시리즈'},{value:'movie',label:'영화'},{value:'anime',label:'애니'}]} /></label><label><input type="checkbox" checked={source.live} disabled={busy} onChange={e => configure.mutate({ live: e.target.checked })}/> 실시간 방송</label></div><Preferences source={source}/><SourcePreloadControls sourceId={source.id} /></div>}
+  </article>;
+});
+export function SourcesPage({ embedded = false }: { embedded?: boolean }) {
+  const sources = useSources(), client = useQueryClient();
+  const repos=useQuery({queryKey:['source-repositories'],queryFn:()=>api<Array<{url:string;kind?:"mangayomi-js"|"aniyomi-apk";checkedAt?:string;error?:string}>>('/source-repositories')});
+  const removeRepo=useMutation({mutationFn:(url:string)=>api('/source-repositories',{method:'DELETE',body:{url}}),onSuccess:async()=>{await client.invalidateQueries({queryKey:['source-repositories']});await client.invalidateQueries({queryKey:['sources']});}});
+  const [kind,setKind] = useState<'mangayomi-js'|'aniyomi-apk'>('mangayomi-js');
+  const [url,setUrl] = useState('');
+  const [repositoriesOpen, setRepositoriesOpen] = useState(false);
+  // The observer follows the last button pressed. Earlier requests still refresh their own
+  // source, but late errors cannot replace the current result. Keep busy rows across filters.
+  const install = useMutation({
+    mutationKey: ['source-install'],
+    mutationFn: ({ id }: InstallRequest) => api<VideoSource>(`${path(id)}/install`, { method: 'POST' }),
+    onSuccess: (_, { id }) => refreshSource(client, id),
+    onError: error => {
+      // A lost response can still mean that the local API saved the source.
+      if (!(error instanceof ApiError)) void client.invalidateQueries({ queryKey: ['sources'] });
+    },
+  });
+  const pending = useMutationState({
+    filters: { mutationKey: ['source-install'], status: 'pending' },
+    select: mutation => mutation.state.variables as InstallRequest,
+  });
+  const installing = new Map(pending.map(request => [request.id, request.action]));
+  const failure = install.isError ? { ...install.variables, code: install.error instanceof ApiError ? install.error.code : undefined } : undefined;
+  const refresh = useMutation({
+    mutationFn: (repository: { url: string; kind?: 'mangayomi-js' | 'aniyomi-apk' }) => api<VideoSource[]>('/sources/refresh', { method: 'POST', body: repository }),
+    onMutate: () => ({ install: install.variables, revision: client.getQueryState(['sources'])?.dataUpdateCount }),
+    onSuccess: (data, repository, before) => {
+      if (failure?.repository === repository.url && before?.install === install.variables) install.reset();
+      setUrl('');
+      // A concurrent install can complete after the refresh took its snapshot.
+      const current = client.getQueryState(['sources']);
+      if (current?.fetchStatus === 'fetching' || before?.revision !== current?.dataUpdateCount) {
+        return client.invalidateQueries({ queryKey: ['sources'] });
+      }
+      client.setQueryData(['sources'], data);
+    },
+    onSettled: () => { void client.invalidateQueries({ queryKey: ['source-repositories'] }); },
+  });
+  const list = sources.data || [];
+  // Language editions of one extension often share a name; their language then tells them apart.
+  const seen = new Set<string>(), duplicates = new Set<string>();
+  for (const source of list) {
+    const name = sameName(source.name);
+    if (seen.has(name)) duplicates.add(name);
+    seen.add(name);
+  }
+  const [filter,setFilter] = useState<SourceFilter>('all');
+  const [q,setQ] = useState('');
+  const [bulk,setBulk] = useState<VideoSource[] | null>(null);
+  const [selected,setSelected] = useState<string[]>([]);
+  const onSelect = useCallback((id: string, checked: boolean) => {
+    setSelected(current => checked ? [...current, id] : current.filter(item => item !== id));
+  }, []);
+  const counts = { all: list.length, on: list.filter(s => s.enabled).length, off: list.filter(s => s.installed && !s.enabled).length, available: list.filter(s => !s.installed).length };
+  const term = q.trim().toLowerCase();
+  const shown = list.filter(s => FILTERS[filter].test(s) && (!term || s.name.toLowerCase().includes(term) || s.repository.toLowerCase().includes(term)));
+  const off = list.filter(s => s.installed && !s.enabled);
+  const selectable = shown.filter(source => source.installed);
+  const selectedSources = selectable.filter(source => selected.includes(source.id));
+
+  return <div className={embedded ? "settings-embedded sources-page" : "page-pad narrow sources-page"}>{!embedded && <header className="page-head"><h1>영상 소스</h1></header>}
+    <button className="source-repositories-toggle" aria-expanded={repositoriesOpen || repos.isSuccess && !repos.data.length} onClick={() => setRepositoriesOpen(value => !value)}><span>확장 저장소 <small>{repos.data?.length ?? 0}개</small></span><ChevronRight size={18} /></button>
+    {(repositoriesOpen || repos.isSuccess && !repos.data.length) && <section className="source-repositories">
+    <form className="source-repository" onSubmit={e => { e.preventDefault(); refresh.mutate({url,kind}); }}><label className="field"><span>형식</span><Select aria-label="확장 저장소 형식" value={kind} onChange={value=>setKind(value as typeof kind)} options={[{value:'mangayomi-js',label:'Mangayomi'},{value:'aniyomi-apk',label:'Aniyomi APK'}]} /></label><label className="field"><span>확장 저장소</span><input type="url" required value={url} onChange={e => setUrl(e.target.value)} aria-label="확장 저장소 주소" placeholder="https://example.com/index.min.json"/></label><Button type="submit" icon={list.length ? <RefreshCw size={18}/> : <Plus size={18}/>} disabled={refresh.isPending}>{refresh.isPending ? '확인 중…' : '저장소 추가'}</Button></form>
+    {refresh.isError && <p className="search-error" role="alert">{refresh.error instanceof ApiError && refresh.error.code==='apk-bridge-unavailable'?'APK 실행 서비스에 연결하지 못했습니다.':'저장소 목록을 가져오지 못했습니다. 주소와 연결을 확인해 주세요.'}</p>}
+    <div className="repository-list">{repos.data?.map(repo=><article className="repository-entry" key={repo.url}><a href={repo.url} target="_blank" rel="noreferrer">{repo.url}</a><small>{repo.checkedAt?`최근 확인 ${new Date(repo.checkedAt).toLocaleString('ko-KR')}`:'아직 갱신하지 않음'}</small><div className="source-actions"><Button disabled={refresh.isPending} onClick={()=>refresh.mutate({url:repo.url,kind:repo.kind})}>업데이트 확인</Button><Button disabled={removeRepo.isPending} onClick={()=>removeRepo.mutate(repo.url)}>등록 해제</Button></div>{repo.error && <p role="alert">{repo.error}</p>}</article>)}</div>{removeRepo.isError && <p role="alert">저장소 등록을 해제하지 못했습니다.</p>}</section>}
+    {sources.isPending && <Skeleton className="folder-sk"/>}{sources.isError && <EmptyState title="소스 목록을 불러오지 못했습니다" action={<Button onClick={() => void sources.refetch()}>다시 시도</Button>}/>}
+    {list.length > 0 && <div className="source-filterbar">
+      <div className="choice-row" role="tablist" aria-label="소스 상태">{(Object.keys(FILTERS) as SourceFilter[]).map(key => <button key={key} role="tab" aria-selected={filter === key} className={cx('chip', filter === key && 'is-active')} onClick={() => { setFilter(key); setSelected([]); }}>{FILTERS[key].label}<small>{counts[key]}</small></button>)}</div>
+      <label className="source-find"><Search size={16} aria-hidden="true"/><input value={q} placeholder="소스 이름 검색" aria-label="소스 이름 검색" onChange={e => { setQ(e.target.value); setSelected([]); }}/>{q && <button type="button" aria-label="지우기" onClick={() => { setQ(''); setSelected([]); }}><X size={14}/></button>}</label>
+    </div>}
+    {filter === 'off' && off.length > 0 && <div className="source-bulk"><span>꺼진 소스 <b>{off.length}개</b>를 한 번에 정리할 수 있어요.</span><Button variant="ghost" className="btn-danger" icon={<Trash2 size={16}/>} onClick={() => setBulk(off)}>모두 삭제</Button></div>}
+    {!!selectable.length && <div className="list-selection"><label><input type="checkbox" aria-label="표시된 설치 소스 모두 선택" checked={selectedSources.length === selectable.length} ref={input => { if (input) input.indeterminate = selectedSources.length > 0 && selectedSources.length < selectable.length; }} onChange={event => setSelected(event.target.checked ? selectable.map(source => source.id) : [])} />전체 선택</label><span>{selectedSources.length}개 선택</span><Button disabled={!selectedSources.length} icon={<Trash2 size={16} />} onClick={() => setBulk(selectedSources)}>선택 삭제</Button></div>}
+    {shown.map(source => <SourceEntry key={source.id} source={source} duplicateName={duplicates.has(sameName(source.name))}
+      installing={installing.get(source.id)} failure={failure?.id === source.id ? failure : undefined}
+      onInstall={install.mutate} clearFailure={install.reset} selected={selected.includes(source.id)} onSelect={onSelect}/>)}
+    {sources.isSuccess && list.length > 0 && !shown.length && <EmptyState title={term ? `'${q.trim()}'에 맞는 소스가 없어요` : `${FILTERS[filter].label} 소스가 없어요`}/>}
+    {bulk && <RemoveSourcesSheet sources={bulk} onClose={() => setBulk(null)}/>}
+  </div>;
+}
+
+type SourceFilter = 'all' | 'on' | 'off' | 'available';
+const FILTERS: Record<SourceFilter, { label: string; test: (s: VideoSource) => boolean }> = {
+  all: { label: '전체', test: () => true },
+  on: { label: '켜짐', test: s => s.enabled },
+  off: { label: '꺼짐', test: s => s.installed && !s.enabled },
+  available: { label: '설치 안 됨', test: s => !s.installed }
+};
+
+const sumImpact = (list: SourceRemovalImpact[]): SourceRemovalImpact => list.reduce((a, b) => ({ mediaCount: a.mediaCount + b.mediaCount, episodeCount: a.episodeCount + b.episodeCount, progressCount: a.progressCount + b.progressCount, watchlistCount: a.watchlistCount + b.watchlistCount, profilesAffected: Math.max(a.profilesAffected, b.profilesAffected) }), { mediaCount: 0, episodeCount: 0, progressCount: 0, watchlistCount: 0, profilesAffected: 0 });
+
+function RemoveSourcesSheet({ sources, onClose }: { sources: VideoSource[]; onClose: () => void }) {
+  const client = useQueryClient();
+  const ids = sources.map(s => s.id);
+  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose]);
+  const impact = useQuery({ queryKey: ['source-removal-impact', ...ids], queryFn: async () => sumImpact(await Promise.all(ids.map(id => api<SourceRemovalImpact>(`${path(id)}/removal-impact`)))), staleTime: 0 });
+  const remove = useMutation({
+    mutationFn: () => ids.length === 1 ? api<SourceRemovalResult>(path(ids[0]), { method: 'DELETE' }) : api<SourceRemovalResult>('/sources/remove', { method: 'POST', body: { ids } }),
+    onSuccess: async () => { onClose(); for (const key of [['sources'], ['settings'], ['home'], ['watchlist'], ['history'], ['grouped-cards']]) await client.invalidateQueries({ queryKey: key }); }
+  });
+  const i = impact.data;
+  const single = sources.length === 1;
+  const lines = i ? [
+    i.mediaCount ? `작품 ${i.mediaCount.toLocaleString()}개와 회차 ${i.episodeCount.toLocaleString()}개 정보` : null,
+    i.progressCount ? `이어보기·시청 기록 ${i.progressCount.toLocaleString()}개` : null,
+    i.watchlistCount ? `내 목록 ${i.watchlistCount.toLocaleString()}개` : null
+  ].filter(Boolean) as string[] : [];
+  return <div className="sheet-backdrop" onClick={onClose}>
+    <div className="sheet remove-sheet" role="alertdialog" aria-modal="true" aria-labelledby="remove-title" onClick={e => e.stopPropagation()}>
+      <header className="sheet-head"><h2 id="remove-title">{single ? `'${sources[0].name}' 삭제` : `소스 ${sources.length}개 삭제`}</h2><IconButton label="닫기" onClick={onClose}><X size={20}/></IconButton></header>
+      <div className="remove-body">
+        {!single && <ul className="remove-names">{sources.slice(0, 8).map(s => <li key={s.id}>{s.name}</li>)}{sources.length > 8 && <li className="more">외 {sources.length - 8}개</li>}</ul>}
+        {impact.isPending ? <p className="remove-loading"><Spinner size={16}/>함께 지워질 기록을 확인하는 중…</p>
+          : impact.isError ? <p className="settings-error">영향 범위를 확인하지 못했어요. 그래도 삭제할 수 있어요.</p>
+          : lines.length ? <><p>함께 지워지는 항목</p><ul className="remove-impact">{lines.map(l => <li key={l}>{l}</li>)}</ul>{i!.profilesAffected > 0 && <p className="settings-hint">이 소스에 저장한 기록도 함께 삭제돼요.</p>}</>
+          : <p className="settings-hint">이 소스로 저장된 작품이나 시청 기록이 없어요.</p>}
+        <p className="settings-hint">소스 연결과 시청 기록이 지워지고, 홈 탭에서도 빠져요. APK 변환 캐시는 재설치를 위해 보관합니다. 저장소에는 남아 있어 ‘설치 안 됨’에서 언제든 다시 설치할 수 있어요.</p>
+        {remove.isError && <p className="settings-error" role="alert">삭제하지 못했어요. 다시 시도해 주세요.</p>}
+      </div>
+      <footer className="sheet-foot"><Button variant="ghost" onClick={onClose}>취소</Button><Button variant="primary" className="btn-destructive" disabled={remove.isPending || impact.isPending} onClick={() => remove.mutate()}>{remove.isPending ? '삭제 중…' : single ? '삭제' : `${sources.length}개 삭제`}</Button></footer>
+    </div>
+  </div>;
+}

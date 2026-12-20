@@ -1,0 +1,39 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application android:name=".MoaApplication"
+        android:label="MOA" android:icon="@mipmap/moa" android:roundIcon="@mipmap/moa"
+        android:theme="@style/MoaTheme"
+        android:allowBackup="false" android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/extraction"
+        android:networkSecurityConfig="@xml/network">
+        <meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="com.sidetool.moa.android.cast.MoaCastOptions" />
+        <activity android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|keyboard|screenLayout|uiMode"
+            android:windowSoftInputMode="adjustResize" android:launchMode="singleTask"
+            android:supportsPictureInPicture="true" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".updates.UpdateFileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
+        </provider>
+        <service android:name=".apk.ApkService" android:isolatedProcess="true" android:exported="false" android:process=":apk" />
+        <service android:name=".TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".cast.CastPlaybackService" android:exported="false"
+            android:foregroundServiceType="mediaPlayback" android:stopWithTask="true" />
+        <service android:name=".browser.SourceBrowserService" android:exported="false" android:process=":source" />
+    </application>
+</manifest>

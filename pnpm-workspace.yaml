@@ -1,0 +1,5 @@
+packages:
+  - apps/*
+  - packages/*
+supportedArchitectures:
+  cpu: [current, wasm32]

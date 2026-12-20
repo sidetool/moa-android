@@ -1,0 +1,14 @@
+<resources>
+    <style name="MoaBaseTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/moa_icon_background</item>
+        <item name="android:colorAccent">@color/moa_accent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">@color/moa_icon_background</item>
+        <item name="android:navigationBarColor">@color/moa_icon_background</item>
+    </style>
+    <style name="MoaTheme" parent="MoaBaseTheme">
+        <item name="android:windowBackground">@drawable/moa_starting_window</item>
+    </style>
+</resources>

@@ -1,0 +1,12 @@
+<!-- The first frame of MoaIntroView in the system's 288dp splash icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
+    <path android:fillAlpha="0.13" android:pathData="M88,144a56,56 0,1 1,112 0a56,56 0,1 1,-112 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="144" android:centerY="144"
+                android:gradientRadius="56" android:startColor="@color/moa_accent" android:endColor="#007B61FF"/>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="@color/moa_accent" android:pathData="M137,144a7,7 0,1 1,14 0a7,7 0,1 1,-14 0Z"/>
+</vector>

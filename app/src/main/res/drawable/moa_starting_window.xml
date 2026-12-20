@@ -1,0 +1,4 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/moa_icon_background"/>
+    <item android:drawable="@drawable/moa_seed" android:gravity="center"/>
+</layer-list>

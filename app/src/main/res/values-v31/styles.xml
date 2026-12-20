@@ -1,0 +1,6 @@
+<resources>
+    <style name="MoaTheme" parent="MoaBaseTheme">
+        <item name="android:windowSplashScreenBackground">@color/moa_icon_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/moa_seed</item>
+    </style>
+</resources>

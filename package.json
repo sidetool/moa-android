@@ -1,0 +1,15 @@
+{
+  "name": "moa-android",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "packageManager": "pnpm@10.12.1",
+  "scripts": {
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Abi arm64-v8a",
+    "build:emulator": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -DebugApk -Abi x86_64",
+    "build:web": "corepack pnpm --filter @moa/web build",
+    "dev:design-system": "corepack pnpm --filter @moa/web exec vite --config design-system/vite.config.ts",
+    "build:design-system": "corepack pnpm --filter @moa/web exec vite build --config design-system/vite.config.ts",
+    "typecheck": "corepack pnpm -r typecheck",
+    "test": "corepack pnpm --filter @moa/web test && corepack pnpm --filter @moa/server test"
+  }
+}

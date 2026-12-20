@@ -1,0 +1,443 @@
+import { DEFAULT_PLAYER_SHORTCUTS, type Settings as ProfileSettings } from '@moa/shared';
+import { SubtitlePreview, SubtitleStyleControls } from '../src/features/settings/SubtitleStyleControls';
+import { TitleOverview } from '../src/features/title/TitleOverview';
+import { sourceInstallError, type InstallFailure } from '../src/features/sources/source-install';
+import { EpisodeRefreshButton } from '../src/features/title/EpisodeRefresh';
+import { DownloadStatusLine, EpisodeDownloadButton, MovieDownloadButton } from '../src/features/title/ServerSave';
+import { MemoryRouter } from 'react-router-dom';
+import { AppUpdateNoticeView, AppUpdateSettingsView } from '../src/features/updates/AppUpdate';
+import type { AppUpdateCommand, AppUpdatePhase, AppUpdateState } from '../src/lib/app-update';
+import type { DownloadJob } from '@moa/shared';
+import { PlayerShortcutSettings } from '../src/features/settings/PlayerShortcutSettings';
+import { PlayerNotice } from '../src/player/playback/PlayerNotice';
+import { useSettingSaveFeedback } from '../src/features/settings/useSettingSaveFeedback';
+import { SubtitleSyncSettings } from '../src/features/settings/SubtitleAdvancedSettings';
+import { SubtitleSyncControls } from '../src/player/subtitles/SubtitleSyncControls';
+import { Anime4kStatusNote } from '../src/player/playback/Anime4kStatusNote';
+import { Anime4kSetting, NextEpisodeLeadSetting } from '../src/features/settings/PlaybackAdvancedSettings';
+import { QualityControl, ServerControl } from '../src/player/playback/QualityControl';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowDownUp, Check, CheckCheck, EyeOff, FastForward, Info, ListChecks, MoreHorizontal, RefreshCw, Settings, Trash2, Undo2 } from 'lucide-react';
+import { ActionMenu, ActionMenuItem, ActionMenuLabel, ActionMenuNote, Button, ConfirmDialog, EmptyState, IconButton, NumberStepper, PasswordInput, ProgressBar, SegmentedControl, Select, Skeleton, Spinner, Toggle } from '../src/components/ui';
+
+export function ButtonsPreview() {
+  const [message, setMessage] = useState('');
+  return <div className="preview-stack">
+    <div className="preview-row">{(['primary', 'secondary', 'ghost', 'accent'] as const).map(variant => <Button key={variant} variant={variant} onClick={() => setMessage(`${variant} 선택됨`)}>{variant}</Button>)}</div>
+    <div className="preview-row"><Button size="l" icon={<Check size={20} />} onClick={() => setMessage('저장됨')}>변경 저장</Button><Button disabled>사용 불가</Button><Button aria-disabled="true" aria-busy="true" icon={<Spinner size={16} />}>저장 중</Button><IconButton label="설정" onClick={() => setMessage('설정 선택됨')}><Settings size={20} /></IconButton></div>
+    <p className="preview-status" role="status">{message || '버튼을 선택하세요.'}</p>
+  </div>;
+}
+
+export function FieldsPreview() {
+  const id = useId();
+  const [selected, setSelected] = useState([1, 2]);
+  return <div className="preview-grid">
+    <label className="preview-field">프로필 이름<input className="input" placeholder="이름" /></label>
+    <div className="preview-field"><label htmlFor={`${id}-password`}>비밀번호</label><PasswordInput id={`${id}-password`} className="input" defaultValue="preview-password" autoComplete="off" /></div>
+    <div className="preview-field"><label htmlFor={`${id}-invalid`}>제목</label><input id={`${id}-invalid`} className="input" aria-invalid="true" aria-describedby={`${id}-error`} defaultValue="" /><p id={`${id}-error`} className="preview-error">제목을 입력하세요.</p></div>
+    <label className="preview-field">읽기 전용<input className="input" value="MOA" readOnly /></label>
+    <label className="preview-field">비활성<input className="input" value="사용 불가" disabled readOnly /></label>
+    <div className="preview-stack">
+      <label className="preview-row"><input type="checkbox" checked={selected.length === 2} ref={input => { if (input) input.indeterminate = selected.length === 1; }} onChange={event => setSelected(event.target.checked ? [1, 2] : [])} />전체 선택</label>
+      {[1, 2].map(item => <label className="preview-row" key={item}><input type="checkbox" checked={selected.includes(item)} onChange={event => setSelected(event.target.checked ? [...selected, item] : selected.filter(value => value !== item))} />항목 {item}</label>)}
+    </div>
+  </div>;
+}
+
+const options = [{ value: 'ko', label: '한국어' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }];
+export function SelectPreview() {
+  const [language, setLanguage] = useState('ko');
+  const [selected, setSelected] = useState(['ko']);
+  const [longValue, setLongValue] = useState('long');
+  return <div className="preview-stack"><div className="preview-grid">
+    <div className="preview-field"><span>자막 언어</span><Select aria-label="자막 언어" value={language} options={options} onChange={setLanguage} /></div>
+    <div className="preview-field"><span>검색할 언어</span><Select aria-label="검색할 언어" multiple value={selected} options={options} onChange={setSelected} /></div>
+    <div className="preview-field"><span>사용할 수 없는 선택</span><Select aria-label="사용할 수 없는 선택" disabled value="ko" options={options} onChange={() => {}} /></div>
+    <div className="preview-field"><span>긴 항목</span><Select aria-label="긴 항목" value={longValue} options={[{ value: 'long', label: '여러 언어가 포함된 긴 자막 이름 · Original subtitles with accessibility descriptions' }, { value: 'short', label: '한국어' }]} onChange={setLongValue} /></div>
+  </div><p className="preview-status" role="status">자막: {language} · 검색: {selected.join(', ') || '없음'}</p></div>;
+}
+
+export function TogglePreview() {
+  const [checked, setChecked] = useState(true);
+  return <div className="preview-stack">
+    <div className="preview-row"><span>다음 화 자동 재생</span><Toggle label="다음 화 자동 재생" checked={checked} onChange={setChecked} /></div>
+    <div className="preview-row"><span>저장 중</span><Toggle label="저장 중" checked aria-disabled onChange={() => {}} /></div>
+    <div className="preview-row"><span>사용 불가</span><Toggle label="사용 불가" checked={false} disabled onChange={() => {}} /></div>
+  </div>;
+}
+
+export function FeedbackPreview() {
+  const [failed, setFailed] = useState(true);
+  return <div className="preview-stack">
+    <div className="preview-row"><Spinner size={20} /><span>불러오는 중</span></div>
+    <ProgressBar ratio={0.6} />
+    <Skeleton className="preview-skeleton" />
+    <EmptyState title={failed ? '목록을 불러오지 못했어요.' : '표시할 작품이 없어요.'} action={<Button icon={<RefreshCw size={16} />} onClick={() => setFailed(false)}>다시 시도</Button>} />
+  </div>;
+}
+
+export function SourceInstallPattern() {
+  const errorId = useId();
+  const [failure, setFailure] = useState<InstallFailure>();
+  const [completed, setCompleted] = useState<string[]>([]);
+  const examples = [
+    { id: 'A', repository: 'preview', version: '1', action: 'install', installed: false, code: 'extension-http-404' },
+    { id: 'B', repository: 'preview', version: '2', action: 'update', installed: true, installedVersion: '1', code: 'source_request_timeout' },
+  ] as const;
+  return <div className="preview-stack">
+    {examples.map(source => {
+      const error = sourceInstallError(source, failure);
+      return <div key={source.id}>
+        <div className="preview-row">
+          <span>예시 소스 {source.id}</span>
+          {completed.includes(source.id) ? <span role="status">설치됨 · {source.version}</span> :
+            <Button variant={source.installed ? 'secondary' : 'primary'} aria-describedby={error ? errorId : undefined} onClick={() => {
+              if (error) setCompleted(current => [...current, source.id]);
+              setFailure(error ? undefined : source);
+            }}>{source.installed ? '업데이트' : '설치'}</Button>}
+        </div>
+        {error && <p className="preview-status" role="alert" id={errorId}>{error}</p>}
+      </div>;
+    })}
+    <div className="preview-row"><Button variant="ghost" onClick={() => { setFailure(undefined); setCompleted([]); }}>예시 초기화</Button></div>
+  </div>;
+}
+
+export function ConfirmationPreview() {
+  const [open, setOpen] = useState(false);
+  const [removed, setRemoved] = useState(false);
+  return <div className="preview-stack"><div className="preview-row"><Button icon={<Trash2 size={18} />} onClick={() => setOpen(true)}>선택 항목 삭제</Button><Button onClick={() => setRemoved(false)} disabled={!removed}>초기화</Button></div><p role="status" className="preview-status">{removed ? '미리보기 항목을 삭제했어요.' : '선택 항목 1개'}</p>{open && <ConfirmDialog title="선택한 항목을 삭제할까요?" confirmLabel="삭제" onClose={() => setOpen(false)} onConfirm={() => { setRemoved(true); setOpen(false); }}>미리보기에서만 적용됩니다.</ConfirmDialog>}</div>;
+}
+
+// The real .sheet styles inside a frame as tall as the sheet on a 667×320 landscape phone.
+export function SheetPreview() {
+  const [height, setHeight] = useState<'normal' | 'short'>('short');
+  const [name, setName] = useState(''), [picked, setPicked] = useState('');
+  const [failNext, setFailNext] = useState(false), [failed, setFailed] = useState(false);
+  return <div className="preview-stack">
+    <SegmentedControl label="시트 미리보기 화면" value={height} options={[{ value: 'normal', label: '보통 화면' }, { value: 'short', label: '낮은 가로 화면' }]} onChange={setHeight} />
+    <div className="preview-row"><span>다음 등록 실패</span><Toggle label="다음 폴더 등록 실패" checked={failNext} onChange={setFailNext} /></div>
+    <div className={`preview-sheet-screen${height === 'short' ? ' is-short' : ''}`}>
+      <section className="sheet" aria-label="폴더 선택 미리보기">
+        <header className="sheet-head"><h2>폴더 선택</h2></header>
+        <ul className="preview-sheet-list">{['애니', '드라마', '영화', '다큐멘터리', '예능', '기타'].map(item => <li key={item}>{item}</li>)}</ul>
+        <div className="preview-sheet-fields"><label className="field"><span>이름 (선택)</span><input className="input" value={name} placeholder="media" onChange={event => setName(event.target.value)} /></label></div>
+        <footer className="sheet-foot"><span className="sheet-path">/media</span><Button variant="primary" onClick={() => {
+          setFailed(failNext); setFailNext(false); setPicked(failNext ? '' : name.trim() || 'media');
+        }}>이 폴더 추가</Button>{failed && <p className="preview-error" role="alert">폴더를 추가하지 못했어요. 다시 시도해 주세요.</p>}</footer>
+      </section>
+    </div>
+    <p role="status" className="preview-status">{picked ? `${picked} 폴더를 추가했어요.` : '낮은 화면에서는 시트를 스크롤해 확인 버튼까지 이동합니다.'}</p>
+  </div>;
+}
+
+export function ConnectionPattern() {
+  const [kind, setKind] = useState<'tmdb' | 'source'>('tmdb');
+  const [message, setMessage] = useState('');
+  const [failure, setFailure] = useState(false);
+  const credential = kind === 'tmdb';
+  return <div className="preview-stack">
+    <SegmentedControl label="연결 확인 예시" value={kind} onChange={next => { setKind(next); setMessage(''); }}
+      options={[{ value: 'tmdb', label: '작품 정보' }, { value: 'source', label: '소스 연결' }]} />
+    <div className="preview-row">
+      <span>{credential ? '작품 정보 (TMDB) · 설정됨' : 'ByeDPI 사용 중'}</span>
+      <Button variant="ghost" onClick={() => setMessage(failure
+        ? credential ? 'TMDB가 인증을 거부했어요. 키나 읽기 액세스 토큰을 확인해 주세요.' : 'ByeDPI로 연결하지 못했어요.'
+        : credential ? '저장된 키로 TMDB 연결을 확인했어요.' : '연결 성공 · 0.3초')}>
+        {credential ? '저장된 키 연결 테스트' : '연결 테스트'}
+      </Button>
+    </div>
+    <div className="preview-row"><span>연결 실패 예시</span>
+      <Toggle label="연결 실패 예시" checked={failure} onChange={next => { setFailure(next); setMessage(''); }} />
+    </div>
+    {message && <p role={failure ? 'alert' : 'status'} className={failure ? 'preview-error' : 'preview-status'}>{message}</p>}
+  </div>;
+}
+
+export function FormPattern() {
+  const id = useId(), input = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState(''), [error, setError] = useState(false), [saved, setSaved] = useState('');
+  const [autoplay, setAutoplay] = useState(true);
+  const [failNext, setFailNext] = useState(false);
+  const { save, feedback } = useSettingSaveFeedback(async patch => {
+    await new Promise(resolve => window.setTimeout(resolve, 150));
+    if (failNext) { setFailNext(false); throw new Error('Preview save failed'); }
+    if (patch.autoplayNext !== undefined) setAutoplay(patch.autoplayNext);
+  });
+  return <form className="preview-stack" noValidate onSubmit={event => {
+    event.preventDefault();
+    const valid = Boolean(name.trim());
+    setError(!valid);
+    setSaved(valid ? `${name.trim()} 저장됨` : '');
+    if (!valid) input.current?.focus();
+  }}>
+    <div className="preview-field"><label htmlFor={`${id}-name`}>프로필 이름</label><input ref={input} id={`${id}-name`} className="input" value={name} onChange={event => setName(event.target.value)} required aria-invalid={error || undefined} aria-describedby={error ? `${id}-error` : undefined} />{error && <p className="preview-error" id={`${id}-error`}>이름을 입력하세요.</p>}</div>
+    <div className="preview-row"><span>다음 설정 저장 실패</span><Toggle label="다음 설정 저장 실패" checked={failNext} onChange={setFailNext} /></div>
+    <div className="preview-row"><span>다음 화 자동 재생</span><Toggle label="프로필 다음 화 자동 재생" checked={autoplay} onChange={value => void save({ autoplayNext: value })} /></div>
+    {feedback('autoplayNext')}
+    <div className="preview-row"><Button type="submit" variant="primary">프로필 저장</Button><Button type="button" onClick={() => { setName(''); setError(false); setSaved(''); input.current?.focus(); }}>초기화</Button></div><p className="preview-status" role="status">{saved || '입력한 내용은 미리보기에만 저장됩니다.'}</p>
+  </form>;
+}
+
+export function FilterPattern() {
+  const [query, setQuery] = useState(''), [language, setLanguage] = useState('all');
+  const [failed, setFailed] = useState(false);
+  const entries = [{ name: '한국어 자막', language: 'ko' }, { name: 'English subtitles', language: 'en' }, { name: '日本語字幕', language: 'ja' }];
+  const filtered = entries.filter(entry => (!failed || entry.language !== 'ja') && (language === 'all' || entry.language === language) && entry.name.toLowerCase().includes(query.toLowerCase()));
+  return <div className="preview-stack">
+    <div className="preview-grid">
+      <label className="preview-field">제목 검색<input className="input" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <div className="preview-field"><span>언어</span><Select aria-label="목록 언어" value={language}
+        options={[{ value: 'all', label: '전체' }, ...options]} onChange={setLanguage} /></div>
+    </div>
+    <div className="preview-row"><span>일부 소스 실패</span><Toggle label="일부 소스 실패" checked={failed} onChange={setFailed} /></div>
+    {failed && <p role="status">일본어 자막 조회에 실패했어요. <button className="text-btn" onClick={() => setFailed(false)}>다시 시도</button></p>}
+    <p className="preview-status" role="status">{filtered.length}개</p>
+    {filtered.length ? <ul className="preview-results">{filtered.map(entry => <li key={entry.language}>{entry.name}</li>)}</ul>
+      : !failed && <EmptyState title="검색 결과가 없어요." />}
+    <div className="preview-row"><Button onClick={() => { setLanguage('all'); setQuery(''); }}>조건 초기화</Button></div>
+  </div>;
+}
+
+export function SegmentedPreview() {
+  const [value, setValue] = useState('popular');
+  return <div className="preview-stack"><SegmentedControl label="목록 정렬" value={value} options={[{ value: 'popular', label: '인기' }, { value: 'latest', label: '최신' }]} onChange={setValue} /><SegmentedControl label="사용할 수 없는 정렬" value="popular" disabled options={[{ value: 'popular', label: '인기' }, { value: 'latest', label: '최신' }]} onChange={() => {}} /></div>;
+}
+
+export function PlayerFeedbackPreview() {
+  const [mode, setMode] = useState<'connection' | 'subtitles'>('connection');
+  const [opened, setOpened] = useState(false);
+  return <div className="preview-stack"><SegmentedControl label="플레이어 안내" value={mode} onChange={value => { setMode(value); setOpened(false); }}
+    options={[{ value: 'connection', label: '연결 복구' }, { value: 'subtitles', label: '자막 선택' }]} />
+    <div className="preview-player-frame" aria-label="플레이어 배속 배지 위치">
+    <span>영상 영역</span>
+    <div className="player-boost" role="status"><FastForward size={18} />2배속</div>
+    <div className="preview-notice">{opened ? <span role="status">자막 선택 열림</span> : <PlayerNotice notice={mode === 'connection' ? '재생 연결을 복구하고 있습니다.' :
+      { text: '자막을 불러오지 못했어요.', action: { label: '변경', run: () => setOpened(true) } }} onDismiss={() => {}} />}</div>
+  </div></div>;
+}
+
+export function SubtitleTimingPreview() {
+  const [automatic, setAutomatic] = useState(true);
+  const [manualOffset, setManualOffset] = useState<number | null>(null);
+  const offset = manualOffset ?? (automatic ? .5 : 0);
+  return <div className="preview-stack">
+    <label className="preview-row">자동 맞춤 사용 가능<Toggle label="자동 맞춤 사용 가능" checked={automatic} onChange={setAutomatic} /></label>
+    <div className="preview-player-panel panel-form">
+      <SubtitleSyncControls offset={offset} manual={manualOffset !== null} automatic={automatic}
+        onNudge={delta => setManualOffset(Math.round((offset + delta) * 10) / 10)} onRestore={() => setManualOffset(null)} />
+    </div>
+  </div>;
+}
+
+export function PlayerShortcutsPreview() {
+  const [shortcuts, setShortcuts] = useState(DEFAULT_PLAYER_SHORTCUTS);
+  return <div className="preview-shortcuts"><PlayerShortcutSettings shortcuts={shortcuts} save={async value => { setShortcuts(value); }} /></div>;
+}
+
+export function PlaybackExperimentsPreview() {
+  const [sync, setSync] = useState({ experimentalSubtitleSync: true, experimentalSegmentedSubtitleSync: false });
+  const [anime4k, setAnime4k] = useState(false);
+  return <div className="preview-settings">
+    <p className="settings-advanced-label">한국어 온라인 자막 · 모든 기기</p>
+    <SubtitleSyncSettings automatic={sync.experimentalSubtitleSync} segmented={sync.experimentalSegmentedSubtitleSync}
+      save={patch => setSync(current => ({ ...current, ...patch }))} />
+    <p className="settings-advanced-label">재생 · 이 기기에서만</p>
+    <Anime4kSetting checked={anime4k} onChange={setAnime4k} />
+    {anime4k && <>
+      <p className="settings-advanced-label">플레이어 재생 설정 · 기본 자막 예시</p>
+      <div className="preview-player-panel panel-form"><Anime4kStatusNote status="captions" /></div>
+    </>}
+  </div>;
+}
+
+export function SubtitleCompatibilityPreview() {
+  const [settings, setSettings] = useState<ProfileSettings>({ groupHistory: true, showResumeScene: true, autoplayNext: true, autoplayDelay: 5, defaultSubtitleLang: 'ko', subtitleSize: 'large', subtitleScale: 150, subtitleShadow: 3, preferredQuality: 'auto', hardwareTranscoding: true, autoFetchSubtitles: false, experimentalSubtitleSync: false, experimentalSegmentedSubtitleSync: false, translationMode: 'manual', translationSourcePriority: 'site', skipSubtitleSearchWithSiteTrack: true, skipTranslationWithoutSubtitles: true });
+  return <div className="preview-stack">
+    <p className="settings-advanced-label">Android · 기본 WebVTT 자막</p>
+    <SubtitlePreview device />
+    <p className="settings-advanced-label">저장한 설정 · ASS 자막</p>
+    <SubtitleStyleControls format="ass" settings={settings} save={patch => setSettings(previous => ({ ...previous, ...patch }))} />
+  </div>;
+}
+
+export function DownloadVisibilityPreview() {
+  const [enabled, setEnabled] = useState(false), [message, setMessage] = useState('');
+  const entry = { pending: false };
+  return <div className="preview-stack">
+    <div className="preview-row"><span>서버 다운로드 사용</span><Toggle label="미리보기 서버 다운로드 사용" checked={enabled} onChange={value => { setEnabled(value); setMessage(''); }} /></div>
+    <div className="preview-row"><span>1화</span>{enabled && <EpisodeDownloadButton title="1화" entry={entry} onStart={() => setMessage('회차 다운로드 선택됨')} />}</div>
+    {enabled && <MovieDownloadButton entry={entry} onStart={() => setMessage('영화 다운로드 선택됨')} />}
+    <p className="preview-status" role="status">{message || '이 설정은 미리보기에만 적용됩니다.'}</p>
+  </div>;
+}
+
+type ProgressExample = 'resolving' | 'bytes' | 'segments' | 'unknown' | 'finalizing' | 'ready' | 'failed';
+const PROGRESS_EXAMPLES: { value: ProgressExample; label: string }[] = [
+  { value: 'resolving', label: '준비' }, { value: 'bytes', label: '용량' }, { value: 'segments', label: 'HLS 조각' }, { value: 'unknown', label: '총량 모름' },
+  { value: 'finalizing', label: '마무리' }, { value: 'ready', label: '완료' }, { value: 'failed', label: '실패' }
+];
+
+/** One job drives the episode ring, the status bar and the movie button, so all three show the same percent. */
+export function DownloadProgressPreview() {
+  const [kind, setKind] = useState<ProgressExample>('bytes'), [done, setDone] = useState(29);
+  const total = 1.2 * 1024 ** 3, bytes = Math.round(total * done / 100);
+  const job: DownloadJob = {
+    id: 'preview', episodeId: 'preview-e1', mediaId: 'preview', title: '미리보기 작품', episodeTitle: '1화', error: kind === 'failed' ? 'download-upstream-unavailable' : null,
+    state: kind === 'bytes' || kind === 'segments' || kind === 'unknown' ? 'downloading' : kind,
+    bytes: kind === 'resolving' ? 0 : kind === 'bytes' || kind === 'segments' || kind === 'unknown' ? bytes : total,
+    totalBytes: kind === 'bytes' || kind === 'finalizing' || kind === 'ready' ? total : null,
+    segments: kind === 'segments' ? { completed: done, total: 100 } : undefined,
+    createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', quality: '1080p'
+  };
+  const entry = { job, pending: false };
+  const receiving = kind === 'bytes' || kind === 'segments' || kind === 'unknown';
+  return <MemoryRouter><div className="preview-stack">
+    <SegmentedControl label="다운로드 진행 예시" value={kind} options={PROGRESS_EXAMPLES} onChange={setKind} />
+    <label className="preview-row"><span>받은 양</span>
+      <input type="range" min={0} max={100} value={done} disabled={!receiving} aria-label="미리보기 받은 양" onChange={event => setDone(Number(event.target.value))} /></label>
+    <div className="preview-row"><span>1화</span><EpisodeDownloadButton title="1화" entry={entry} onStart={() => {}} /><DownloadStatusLine entry={entry} /></div>
+    <MovieDownloadButton entry={entry} onStart={() => {}} />
+    <DownloadStatusLine entry={entry} className="hero-download-status" />
+  </div></MemoryRouter>;
+}
+
+const PREVIEW_RELEASE = { tag: 'v0.1.7', name: 'MOA Android 0.1.7', publishedAt: '2026-12-24T09:00:00Z', size: 48 * 1024 ** 2,
+  body: '## 바뀐 점\n\n- 쇼츠 첫 화면이 더 빨리 보여요\n- 다운로드 진행률이 정확해졌어요\n\n[외부 링크](https://example.com)는 글자로만 보여요. <b>HTML</b>은 표시하지 않아요.\n\n![외부 이미지](https://example.com/a.png)' };
+type PreviewPhase = AppUpdatePhase | 'stale';
+const PREVIEW_PHASES: { value: PreviewPhase; label: string }[] = [
+  { value: 'available', label: '새 버전' }, { value: 'stale', label: '확인 실패' }, { value: 'downloading', label: '받는 중' }, { value: 'permission', label: '설치 허용' }, { value: 'downloaded', label: '설치 준비' }, { value: 'failed', label: '실패' }, { value: 'current', label: '최신' }
+];
+
+/** The notice and the settings section on one simulated device state. Nothing is downloaded. */
+export function AppUpdatePreview() {
+  const [state, setState] = useState<AppUpdateState>({ currentVersion: '0.1.6', channel: 'stable', notices: true, snoozed: false, phase: 'available', checkedAt: Date.parse('2026-12-24T10:00:00Z'), release: PREVIEW_RELEASE, received: 0, total: 0, error: null });
+  const [log, setLog] = useState('');
+  const [shown, setShown] = useState<PreviewPhase>('available');
+  // 'stale' is an earlier offer kept after an offline recheck, with the error beside it.
+  const phase = (next: PreviewPhase) => { setShown(next); setState(old => ({ ...old, phase: next === 'stale' ? 'available' : next, snoozed: false, release: next === 'current' ? null : PREVIEW_RELEASE,
+    received: next === 'downloading' ? 18 * 1024 ** 2 : 0, total: next === 'downloading' ? PREVIEW_RELEASE.size : 0, error: next === 'failed' ? 'incomplete' : next === 'stale' ? 'network' : null })); };
+  const send = (message: AppUpdateCommand) => {
+    setLog(JSON.stringify({ action: 'appUpdate', ...message }));
+    if (message.command === 'download') phase('downloading');
+    else if (message.command === 'cancel') phase('available');
+    else if (message.command === 'install') phase('downloaded');
+    else if (message.command === 'snooze') setState(old => ({ ...old, snoozed: true }));
+    else if (message.command === 'notices') setState(old => ({ ...old, notices: message.enabled }));
+    else if (message.command === 'channel') setState(old => ({ ...old, channel: message.channel }));
+  };
+  return <MemoryRouter><div className="preview-stack">
+    <SegmentedControl label="앱 업데이트 상태 예시" value={shown} options={PREVIEW_PHASES} onChange={phase} />
+    <div className="settings-card"><AppUpdateSettingsView state={state} send={send} /></div>
+    <div className="app-update-preview"><AppUpdateNoticeView state={state} send={send} /></div>
+    <p className="preview-status" role="status">{log || '버튼을 누르면 Android로 보낼 명령을 여기에 보여 드려요.'}</p>
+  </div></MemoryRouter>;
+}
+
+export function NumberStepperPreview() {
+  const [seconds, setSeconds] = useState(90), [note, setNote] = useState('');
+  return <div className="preview-stack">
+    <div className="preview-row"><span>안내 시점</span><NumberStepper label="미리보기 안내 시점" unit="초" min={0} max={600} step={10} value={seconds} onChange={(value, { clamped }) => { setSeconds(value); setNote(clamped ? '범위에 맞춰 조정됨' : ''); }} /></div>
+    <div className="preview-row"><span>사용 불가</span><NumberStepper label="사용할 수 없는 시점" unit="초" min={0} max={600} value={30} disabled onChange={() => {}} /></div>
+    <p className="preview-status" role="status">{seconds}초{note && ` · ${note}`}</p>
+  </div>;
+}
+
+export function NextEpisodeLeadPattern() {
+  const [lead, setLead] = useState(90), [autoplay, setAutoplay] = useState(true), [fail, setFail] = useState(false);
+  const save = (value: number) => new Promise<void>((resolve, reject) => setTimeout(() => { if (fail) reject(new Error('preview')); else { setLead(value); resolve(); } }, 300));
+  return <div className="preview-stack">
+    <div className="preview-settings"><NextEpisodeLeadSetting value={lead} autoplay={autoplay} delay={5} save={save} /></div>
+    <div className="preview-row"><span>다음 화 자동 재생</span><Toggle label="미리보기 다음 화 자동 재생" checked={autoplay} onChange={setAutoplay} /></div>
+    <div className="preview-row"><span>저장 실패 재현</span><Toggle label="미리보기 저장 실패 재현" checked={fail} onChange={setFail} /></div>
+  </div>;
+}
+
+// Sample server names only; real labels come from each source extension.
+const QUALITY_CASES = {
+  hls: { levels: [{ index: 0, height: 360 }, { index: 1, height: 720 }, { index: 2, height: 1080 }, { index: 3, height: 0 }], streams: undefined },
+  servers: { levels: [], streams: [{ id: '0', label: '서버 A', height: 1080 }, { id: '1', label: '서버 A', height: 720 }, { id: '2', label: '서버 B · 720p', height: 720 }, { id: '3', label: '서버 C' }] },
+  single: { levels: [], streams: [{ id: '0', label: '서버 A' }, { id: '1', label: '서버 B' }] },
+} as const;
+
+export function PlayerQualityPreview() {
+  const [scenario, setScenario] = useState<keyof typeof QUALITY_CASES>('hls');
+  const [level, setLevel] = useState(-1), [streamId, setStreamId] = useState('0');
+  const { levels, streams } = QUALITY_CASES[scenario];
+  const stream = streams?.find(item => item.id === streamId);
+  const playing = scenario === 'hls' ? levels.find(item => item.index === level)?.height ?? 720 : stream && 'height' in stream ? stream.height : 1080;
+  return <div className="preview-stack">
+    <SegmentedControl label="화질 미리보기 상황" value={scenario} options={[{ value: 'hls', label: 'HLS 화질' }, { value: 'servers', label: '서버별 해상도' }, { value: 'single', label: '해상도 정보 없음' }]}
+      onChange={value => { setScenario(value); setLevel(-1); setStreamId('0'); }} />
+    <div className="preview-player-panel panel-form">
+      <QualityControl levels={levels} level={level} onLevel={setLevel} streams={streams} streamId={streamId} onStream={setStreamId} playingHeight={playing} transcode={false} />
+      <ServerControl streams={streams} streamId={streamId} onStream={setStreamId} />
+    </div>
+  </div>;
+}
+
+export function CatalogRefreshPattern() {
+  const [interval, setInterval] = useState('60');
+  const [sort, setSort] = useState('saved');
+  const [descending, setDescending] = useState(false);
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
+  useEffect(() => {
+    if (state === 'idle') return;
+    const timer = setTimeout(() => setState(state === 'busy' ? 'done' : 'idle'), state === 'busy' ? 800 : 2200);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return <div className="preview-stack">
+    <div className="preview-row"><b>정보 갱신 빈도</b><Select aria-label="정보 갱신 빈도" value={interval} onChange={setInterval} options={[{ value: '15', label: '자주' }, { value: '60', label: '기본' }, { value: '360', label: '드물게' }]} /></div>
+    <div className="preview-row"><b>내 목록</b><Select aria-label="내 목록 정렬" value={sort} onChange={setSort} options={[{ value: 'saved', label: '담은 순' }, { value: 'updated', label: '회차 업데이트순' }]} /></div>
+    <ol className="preview-results">{(sort === 'saved' ? ['여름의 끝에서', '새벽 기차'] : ['새벽 기차', '여름의 끝에서']).map(title =>
+      <li key={title}>{title}{title === '새벽 기차' && <small> · 안 본 회차 2개</small>}</li>)}</ol>
+    <div className="preview-row"><b>회차</b><EpisodeRefreshButton state={state} onRefresh={() => setState('busy')} /><IconButton label={descending ? '1화부터 보기' : '최신화부터 보기'} onClick={() => setDescending(!descending)}><ArrowDownUp size={18} /></IconButton></div>
+  </div>;
+}
+
+export function TitleOverviewPreview() {
+  return <TitleOverview text="오래전 문을 닫은 극장이 헐리기 전날, 영사 기사가 마지막 상영을 준비한다. 창고에서 발견한 필름에는 마을 사람들이 어릴 때 함께 만든 영화가 담겨 있다. 소식을 듣고 하나둘 극장으로 돌아온 이들은 사라진 마지막 장면을 저마다 다르게 기억한다. 첫 장면이 스크린에 비치자, 그날 카메라를 들고 있던 아이가 누구였는지 비로소 알게 된다." />;
+}
+
+/** The "…" menu: opens under its button, keeps a failure beside the choice that can be pressed again. */
+export function ActionMenuPreview() {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const hide = () => {
+    setPending(true);
+    setError('');
+    window.setTimeout(() => { setPending(false); setError('숨기지 못했어요. 다시 시도해 주세요.'); }, 700);
+  };
+  return <div className="preview-row preview-action-menu">
+    <span>영사실의 밤 · 1화 11분부터</span>
+    <ActionMenu label="영사실의 밤 더 보기" menuLabel="영사실의 밤" open={open} icon={<MoreHorizontal size={18} />}
+      onOpen={() => { setError(''); setOpen(true); }} onClose={() => setOpen(false)}>
+      <ActionMenuItem icon={<Info size={18} />} onSelect={() => setOpen(false)}>상세 정보</ActionMenuItem>
+      <ActionMenuItem icon={<EyeOff size={18} />} busy={pending} onSelect={hide}>홈 이어보기에서 숨기기</ActionMenuItem>
+      <ActionMenuItem icon={<Trash2 size={18} />} disabled={pending} onSelect={() => setOpen(false)}>시청 기록 삭제</ActionMenuItem>
+      {error && <ActionMenuNote>{error}</ActionMenuNote>}
+    </ActionMenu>
+  </div>;
+}
+
+/** Watched marks menu for a partly watched season, the missing-episode note and the one-letter search submit. */
+export function EpisodeMarksPreview() {
+  const [open, setOpen] = useState(false);
+  return <div className="preview-stack">
+    <div className="preview-row preview-action-menu">
+      <span>5화 · 무대 뒤에서</span>
+      <ActionMenu label="5화 · 무대 뒤에서 더 보기" menuLabel="5화 · 무대 뒤에서" open={open} className="icon-btn-s" icon={<MoreHorizontal size={20} />}
+        onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
+        <ActionMenuItem icon={<Check size={18} />} onSelect={() => setOpen(false)}>본 회차로 표시</ActionMenuItem>
+        <ActionMenuItem icon={<ListChecks size={18} />} onSelect={() => setOpen(false)}>여기까지 봤어요</ActionMenuItem>
+        <ActionMenuLabel>시즌 2 전체</ActionMenuLabel>
+        <ActionMenuItem icon={<CheckCheck size={18} />} onSelect={() => setOpen(false)}>모두 본 회차로 표시</ActionMenuItem>
+        <ActionMenuItem icon={<Undo2 size={18} />} onSelect={() => setOpen(false)}>모두 안 본 회차로 표시</ActionMenuItem>
+      </ActionMenu>
+    </div>
+    <p className="episode-jump-note">999화는 없어요 · 1–128화</p>
+    <div className="searchbox"><input aria-label="검색" defaultValue="가" readOnly /><button type="button" className="searchbox-submit" aria-label="‘가’ 검색">검색</button></div>
+  </div>;
+}

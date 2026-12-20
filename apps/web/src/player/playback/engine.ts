@@ -1,0 +1,570 @@
+import { bindNativePreview, recordPreviewMaster } from './preview-playlists';
+import { retainPlaybackFragments } from './preview-fragments';
+import type Hls from "hls.js";
+import type { PlaybackSession, SubtitleTrack } from "@moa/shared";
+import { preferredResolutionIndex } from "@moa/shared";
+
+import { compatibilityPlayback } from "./capabilities";
+import { deviceCueTop, deviceSubtitleLayout, deviceSubtitlePaint, visibleVideoBox } from "../subtitles/subtitle-layout";
+export { canRetryCompatibility, CompatibilityRetry, compatibilityPlayback, detectCapabilities, setCompatibilityPlayback } from "./capabilities";
+
+export interface EngineHandle {
+  destroy(): void;
+  /** HLS quality levels (empty for direct play). */
+  levels(): Array<{ index: number; height: number }>;
+  /** Selected manual level, or -1 for adaptive/native playback. */
+  level(): number;
+  setLevel(index: number): void;
+  /** A late profile preference never replaces a manual choice made in this session. */
+  setPreferredHeight(height?: number): void;
+}
+
+export type FatalHandler = (message: string) => void;
+
+let hlsModule: Promise<typeof import('hls.js')> | undefined;
+export function loadHls() {
+  return hlsModule ??= import('hls.js').catch(error => { hlsModule = undefined; throw error; });
+}
+
+export function isHlsSession(session: Pick<PlaybackSession, 'mime' | 'url'>) {
+  return session.mime === "application/vnd.apple.mpegurl" || /\.m3u8(\?|$)/.test(session.url);
+}
+
+/** Attach a playback session to a <video>. hls.js is loaded only when needed. */
+export async function attach(video: HTMLVideoElement, session: PlaybackSession, start: number, onFatal: FatalHandler, native = false, options: { preferredHeight?: number } = {}): Promise<EngineHandle> {
+  const isHls = isHlsSession(session);
+  const nativeError = () => {
+    // WebView may deliver an old abort after rotation or a source change.
+    // A current network, decode or format error still needs the compatibility path.
+    if (typeof window !== "undefined" && window.MoaDevice &&
+        (!video.error || video.error.code === MediaError.MEDIA_ERR_ABORTED)) return;
+    onFatal("영상 데이터를 재생하지 못했습니다.");
+  };
+  const noop: EngineHandle = { destroy() { video.removeEventListener("error",nativeError); video.removeAttribute("src"); video.load(); }, levels: () => [], level: () => -1, setLevel() {}, setPreferredHeight() {} };
+
+  const HlsClass = !native && isHls ? (await loadHls()).default : undefined;
+  if (!HlsClass || (!HlsClass.isSupported() && video.canPlayType("application/vnd.apple.mpegurl"))) {
+    video.addEventListener("error",nativeError);
+    video.src = start > 0 ? `${session.url}#t=${start}` : session.url;
+    if (isHls && !session.live && session.mode === 'direct' && session.url.startsWith('/api/playback/' + encodeURIComponent(session.sessionId) + '/remote/')) {
+      const release = bindNativePreview(session.sessionId, video);
+      return { ...noop, destroy() { release(); noop.destroy(); } };
+    }
+    return noop;
+  }
+
+  const fragments = !session.live && session.mode === 'direct' ? retainPlaybackFragments(session.sessionId, HlsClass.DefaultConfig.loader) : undefined;
+  const playlists = fragments && recordPreviewMaster(session.sessionId, HlsClass.DefaultConfig.loader);
+  const hls: Hls = new HlsClass({
+    ...(playlists && { pLoader: playlists.pLoader }),
+    ...(fragments && { fLoader: fragments.fLoader }),
+    startPosition: session.live ? -1 : start,
+    maxBufferLength: 30,
+    maxMaxBufferLength: 120,
+    backBufferLength: 60,
+    // Transcoded segments can take a moment to appear after a seek.
+    fragLoadPolicy: { default: { maxTimeToFirstByteMs: 20_000, maxLoadTimeMs: 60_000, timeoutRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4000 }, errorRetry: { maxNumRetry: 6, retryDelayMs: 800, maxRetryDelayMs: 6000 } } }
+  });
+  playlists?.bind(hls);
+  let mediaRecoveries = 0;
+  let preferredHeight = options.preferredHeight, manualChoice = false, manifestReady = false;
+  const applyPreference = () => {
+    if (!manifestReady || manualChoice) return;
+    const index = preferredResolutionIndex(hls.levels.map(level => level.height), preferredHeight) ?? -1;
+    hls.startLevel = index;
+    hls.currentLevel = index;
+  };
+  hls.on(HlsClass.Events.MANIFEST_PARSED, () => { manifestReady = true; applyPreference(); });
+  hls.on(HlsClass.Events.ERROR, (_event, data) => {
+    if (!data.fatal) return;
+    if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) { mediaRecoveries++; hls.recoverMediaError(); return; }
+    if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR) onFatal("영상 서버에 연결하지 못했습니다.");
+    else onFatal("이 영상을 재생하지 못했습니다.");
+  });
+  hls.loadSource(session.url);
+  hls.attachMedia(video);
+  return {
+    destroy() { playlists?.release(); hls.destroy(); fragments?.release(); },
+    levels: () => hls.levels.map((level, index) => ({ index, height: level.height })),
+    level: () => hls.manualLevel,
+    setLevel(index) { manualChoice = true; hls.currentLevel = index; },
+    setPreferredHeight(height) { if (preferredHeight !== height) { preferredHeight = height; applyPreference(); } }
+  };
+}
+
+/* ---------- Subtitles ---------- */
+
+type Jassub = Pick<import("jassub").default, "destroy" | "ready" | "timeOffset" | "renderer" | "resize" | "manualRender" | "_demandRender" | "_lastDemandTime">;
+type AssStyle = Awaited<ReturnType<Jassub["renderer"]["getStyles"]>>[number];
+export type SubtitleAppearance = { size: "small" | "medium" | "large" | "xlarge"; background: "original" | "none" | "soft" | "solid"; shadow?: "original" | "none" | "soft" | "strong" | number; outline?: "original" | "none" | "thin" | "thick" | number; scale?: number; padding?: number; preserveAss?: boolean };
+
+/** Shows one subtitle track at a time: VTT via <track>, ASS via libass (JASSUB). */
+export class SubtitleController {
+  private trackEl: HTMLTrackElement | null = null;
+  private overlay: HTMLDivElement | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private videoObserver: MutationObserver | null = null;
+  private readonly device = typeof window !== "undefined" && Boolean(window.MoaDevice);
+  private insetFrame = 0;
+  private onInsets = () => {
+    if (!this.insetFrame) this.insetFrame = requestAnimationFrame(() => { this.insetFrame = 0; this.refreshVtt(); });
+  };
+  private refreshVtt = () => this.setLift(this.lifted);
+  private ass: Jassub | null = null;
+  private token = 0;
+  private offset = 0;
+  private shifted = 0;
+  private appearance: SubtitleAppearance = { size: "medium", background: "original" };
+  private originalStyles: AssStyle[] = [];
+  private originalEvents: Awaited<ReturnType<Jassub["renderer"]["getEvents"]>> | null = null;
+  private styled = false;
+  private styling: Promise<void> = Promise.resolve();
+
+  setAppearance(value: SubtitleAppearance) {
+    this.appearance = value;
+    this.setLift(this.lifted);
+    return this.applyAppearance();
+  }
+
+  private deviceLayout(parent: HTMLElement, box: DOMRect, picture: ReturnType<typeof visibleVideoBox>, style: CSSStyleDeclaration) {
+    const safe = (edge: string) => parseFloat(style.getPropertyValue(`--safe-${edge}`)) || 0;
+    const { scale, size } = this.appearance;
+    const controls = this.lifted && parent.querySelector<HTMLElement>(".player-controls-chrome");
+    // offsetTop excludes the show/hide transform, so a paused cue stays above the final seek bar.
+    const controlsTop = controls && controls.offsetHeight && controls.offsetParent instanceof HTMLElement
+      ? controls.offsetParent.offsetTop + controls.offsetTop : box.height;
+    // The touch play/seek group only fades, so its box is final. Hidden on pointer devices.
+    const center = this.lifted && parent.querySelector<HTMLElement>(".player-center")?.getBoundingClientRect();
+    const centerBottom = center && center.height ? center.bottom - box.top : 0;
+    return deviceSubtitleLayout(picture, box, scale ?? { small: 80, medium: 100, large: 130, xlarge: 165 }[size], this.height,
+      { top: safe("top"), right: safe("right"), bottom: safe("bottom"), left: safe("left") }, controlsTop, centerBottom);
+  }
+
+  private renderVtt = () => {
+    const track = this.trackEl?.track, parent = this.video.parentElement;
+    if (!track || !parent) return;
+    const { background, shadow = "original", outline = "original" } = this.appearance;
+    const native = (!this.device && background === "original" && shadow === "original" && outline === "original")
+      || document.pictureInPictureElement === this.video
+      || (this.video as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen;
+    track.mode = native ? "showing" : "hidden";
+    if (native) { this.overlay?.remove(); this.overlay = null; return; }
+    if (!this.overlay) {
+      this.overlay = document.createElement("div");
+      this.overlay.className = "subtitle-overlay";
+      parent.append(this.overlay);
+    }
+    const rect = this.video.getBoundingClientRect(), box = parent.getBoundingClientRect(), style = getComputedStyle(this.video);
+    if (!rect.width || !rect.height) return;
+    const picture = visibleVideoBox(box, rect, { width: this.video.videoWidth, height: this.video.videoHeight }, style.objectFit === "cover");
+    const { left, top, width, height } = picture;
+    const layout = this.device ? this.deviceLayout(parent, box, picture, style) : null;
+    Object.assign(this.overlay.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    if (layout) this.overlay.style.fontSize = `${layout.fontSize}px`;
+    this.overlay.dataset.background = this.appearance.background;
+    this.overlay.dataset.shadow = String(this.appearance.shadow ?? "original");
+    this.overlay.dataset.outline = String(this.appearance.outline ?? "original");
+    this.overlay.replaceChildren();
+    const step = (layout?.fontSize || parseFloat(style.fontSize) || 18) * 1.35, occupied: DOMRect[] = [];
+    for (const cue of Array.from(track.activeCues ?? []) as VTTCue[]) {
+      const line = document.createElement("div"), text = document.createElement("span"), vertical = Boolean(cue.vertical);
+      line.className = "subtitle-cue";
+      line.style.textAlign = cue.align;
+      line.style.writingMode = vertical ? cue.vertical === "rl" ? "vertical-rl" : "vertical-lr" : "horizontal-tb";
+      const fragment = cue.getCueAsHTML();
+      for (const element of fragment.querySelectorAll("[class]")) element.removeAttribute("class");
+      if (layout) {
+        const { WebkitTextStroke, ...paint } = deviceSubtitlePaint(this.appearance);
+        Object.assign(text.style, paint, { webkitTextStroke: WebkitTextStroke });
+        line.dir = "auto";
+        if (track.language) line.lang = track.language;
+      } else {
+        if (typeof this.appearance.shadow === "number") text.style.textShadow = this.appearance.shadow ? `0 ${this.appearance.shadow}px ${this.appearance.shadow * 1.5}px #000` : "none";
+        if (typeof this.appearance.outline === "number") { text.style.webkitTextStroke = `${this.appearance.outline}px #000`; text.style.paintOrder = "stroke fill"; }
+        if (this.appearance.padding !== undefined) text.style.padding = `${this.appearance.padding / 2}px ${this.appearance.padding}px`;
+      }
+      text.append(fragment); line.append(text); this.overlay.append(line);
+      const rtl = layout && (cue.align === "start" || cue.align === "end") && getComputedStyle(line).direction === "rtl";
+      const autoAlign = cue.align === "left" || cue.align === (rtl ? "end" : "start") ? 0
+        : cue.align === "right" || cue.align === (rtl ? "start" : "end") ? 1 : .5;
+      const align = cue.positionAlign === "auto" || (layout && !cue.positionAlign) ? autoAlign
+        : cue.positionAlign === "line-left" ? 0 : cue.positionAlign === "line-right" ? 1 : .5;
+      const position = cue.position === "auto" ? align * 100 : cue.position;
+      const size = Math.min(cue.size, align === 0 ? 100 - position : align === 1 ? position : Math.min(position, 100 - position) * 2);
+      const automatic = layout && !vertical && cue.line === "auto";
+      if (automatic && (cue.position === "auto" || size === 100)) {
+        const available = width - 2 * layout.inset;
+        line.classList.add("is-device-dialogue");
+        line.style.width = `${available * size / 100}px`;
+        line.style.left = `${layout.inset + available * (position - size * align) / 100}px`;
+      } else {
+        line.style[vertical ? "height" : "width"] = `${size}%`;
+        line.style[vertical ? "top" : "left"] = `${position - size * align}%`;
+      }
+      const extent = vertical ? line.offsetWidth : line.offsetHeight, limit = vertical ? width : height;
+      let start = cue.line === "auto" ? limit - extent : cue.snapToLines ? cue.line < 0 ? limit + cue.line * step : cue.line * step : cue.line / 100 * limit - extent * (cue.lineAlign === "center" ? .5 : cue.lineAlign === "end" ? 1 : 0);
+      if (automatic) start = deviceCueTop(height, extent, layout);
+      start = Math.max(0, Math.min(limit - extent, start));
+      line.style[vertical ? cue.vertical === "rl" ? "right" : "left" : "top"] = `${start}px`;
+      if (!vertical && cue.snapToLines) {
+        while (occupied.some(other => { const current = line.getBoundingClientRect(); return current.left < other.right && current.right > other.left && current.top < other.bottom && current.bottom > other.top; }) && start > 0) {
+          start = Math.max(0, start - step); line.style.top = `${start}px`;
+        }
+      }
+      occupied.push(line.getBoundingClientRect());
+    }
+  };
+  private applyAppearance() {
+    const renderer = this.ass, token = this.token;
+    this.styling = this.styling.catch(() => {}).then(async () => {
+      if (!renderer || token !== this.token || !this.originalStyles.length) return;
+      const { size, background, shadow = "original", outline = "original", scale, padding = 6 } = this.appearance.preserveAss ? { size: "medium", background: "original" } as SubtitleAppearance : this.appearance;
+      const originalEffects = background === "original" && shadow === "original" && outline === "original";
+      const originalAppearance = (scale === undefined ? size === "medium" : scale === 100) && originalEffects;
+      if (originalAppearance && !this.styled) return;
+      for (const [index, original] of this.originalStyles.entries()) {
+        if (token !== this.token) return;
+        const style = { ...original, FontSize: original.FontSize * (scale === undefined ? { small: .8, medium: 1, large: 1.3, xlarge: 1.65 }[size] : scale / 100) };
+        if (background === "soft" || background === "solid") {
+          style.BorderStyle = 4; style.Outline = 1.5; style.Shadow = padding;
+          style.OutlineColour = 0; style.BackColour = background === "soft" ? 0x80 : 0x00;
+        } else if (background === "none") {
+          style.BorderStyle = 1; style.Outline = 1.5; style.Shadow = 0; style.OutlineColour = 0;
+        }
+        if (shadow !== "original" && background !== "soft" && background !== "solid") { style.Shadow = typeof shadow === "number" ? shadow : { none: 0, soft: 2, strong: 4 }[shadow]; style.BackColour = 0; }
+        if (outline !== "original") { style.Outline = typeof outline === "number" ? outline : { none: 0, thin: 1, thick: 3 }[outline]; style.OutlineColour = 0; }
+        await renderer.renderer.setStyle(style, index);
+      }
+      if (!originalEffects && !this.originalEvents) {
+        const events = await renderer.renderer.getEvents();
+        if (token !== this.token) return;
+        this.originalEvents = events;
+      }
+      for (const [index, event] of this.originalEvents?.entries() ?? []) {
+        if (token !== this.token) return;
+        const Text = event.Text?.replace(/\{[^}]*\}/g, block => {
+          if (background !== "original") return block.replace(/\\(?:[xy]?(?:bord|shad)|[34][ca])[^\\})]*/gi, "").replace(/\\alpha(&H[0-9a-f]+&?)/gi, "\\1a$1\\2a$1");
+          if (shadow !== "original") block = block.replace(/\\(?:[xy]?shad|4[ca])[^\\})]*/gi, "");
+          if (outline !== "original") block = block.replace(/\\(?:[xy]?bord|3[ca])[^\\})]*/gi, "");
+          return block;
+        });
+        await renderer.renderer.setEvent({ ...event, Text } as Parameters<Jassub["renderer"]["setEvent"]>[0], index);
+      }
+      if (token !== this.token) return;
+      this.styled = !originalAppearance;
+      if (originalEffects) this.originalEvents = null;
+      if (token === this.token && renderer._lastDemandTime) await renderer._demandRender(true);
+    });
+    return this.styling;
+  }
+
+  constructor(private video: HTMLVideoElement, private fonts: string[] = []) {
+    for (const event of ["enterpictureinpicture", "leavepictureinpicture", "webkitbeginfullscreen", "webkitendfullscreen", "transitionend", "loadedmetadata", "resize"]) video.addEventListener?.(event, this.refreshVtt);
+    document.fonts?.addEventListener("loadingdone", this.refreshVtt);
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(this.refreshVtt);
+      this.resizeObserver.observe(video);
+      const controls = this.device && video.parentElement?.querySelector(".player-controls-chrome");
+      if (controls) this.resizeObserver.observe(controls);
+    }
+    if (this.device) window.addEventListener("moa:player-insets", this.onInsets);
+    if (typeof MutationObserver !== "undefined") { this.videoObserver = new MutationObserver(this.refreshVtt); this.videoObserver.observe(video, { attributes: true, attributeFilter: ["style", "class"] }); }
+  }
+
+  private download?: AbortController;
+  private subtitleUrl?: string;
+
+  private releaseSubtitleUrl() {
+    if (this.subtitleUrl) URL.revokeObjectURL(this.subtitleUrl);
+    this.subtitleUrl = undefined;
+  }
+
+  /** A default, showing native track can hold back the video's first playing event. */
+  async select(track: SubtitleTrack | null, revision: boolean, receiver: boolean, onError: () => void) {
+    this.download?.abort();
+    this.revision++;
+    if (!revision) {
+      this.clear();
+      this.releaseSubtitleUrl();
+    }
+    if (!track) return;
+    const request = new AbortController();
+    this.download = request;
+    let url: string | undefined;
+    try {
+      // An AirPlay receiver must be able to fetch the original network URL itself.
+      if (!receiver && !track.url.startsWith('blob:') && !track.url.startsWith('data:')) {
+        const response = await fetch(track.url, { signal: request.signal });
+        if (!response.ok) throw new Error('subtitle-load');
+        const blob = await response.blob();
+        if (request.signal.aborted) return;
+        url = URL.createObjectURL(blob.slice(0, blob.size, track.format === 'vtt' ? 'text/vtt' : 'text/plain'));
+      }
+      const source = url ? { ...track, url } : track;
+      if (revision) {
+        try { await this.replace(source); }
+        catch (error) {
+          if (source.format !== 'ass' || request.signal.aborted) throw error;
+          await this.show(source, onError);
+        }
+      } else await this.show(source, onError);
+      if (request.signal.aborted) return;
+      this.releaseSubtitleUrl();
+      this.subtitleUrl = url;
+      url = undefined;
+    } catch {
+      if (!request.signal.aborted) onError();
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      if (this.download === request) this.download = undefined;
+    }
+  }
+
+  async show(track: SubtitleTrack | null, onVttError?: () => void) {
+    this.clear();
+    const token = this.token;
+    if (!track) return;
+    if (track.format === "vtt") {
+      const el = document.createElement("track");
+      el.kind = "subtitles";
+      el.label = track.label;
+      el.srclang = track.lang ?? "";
+      el.src = track.url;
+      el.default = !this.device;
+      this.trackEl = el;
+      el.track.oncuechange = this.renderVtt;
+      this.shifted = 0;
+      el.addEventListener("load", () => {
+        if (this.trackEl === el) this.applyVttOffset();
+      }, { once: true });
+      el.addEventListener("error", () => {
+        if (this.trackEl === el) onVttError?.();
+      }, { once: true });
+      this.video.append(el);
+      el.track.mode = this.device ? "hidden" : "showing";
+      return;
+    }
+    try {
+      const [{ default: JASSUB }, fallbackFont, cjkFont] = await Promise.all([
+        import("jassub"),
+        import("pretendard/dist/public/static/Pretendard-Regular.otf?url").then(module => module.default as string),
+        import("../../assets/fonts/NotoSansCJKjp-Regular.woff2?url").then(module => module.default as string)
+      ]);
+      if (token !== this.token) return;
+      const workerUrl = compatibilityPlayback() ? (await import("../subtitles/subtitle-worker.ts?worker&url")).default : undefined;
+      if (token !== this.token) return;
+      const renderer = new JASSUB({
+        workerUrl,
+        video: this.video,
+        subUrl: track.url,
+        // Load the fallback before the first frame, including paused seeks.
+        fonts: [...this.fonts, fallbackFont, cjkFont],
+        // Korean glyphs: default libass fallback has none.
+        availableFonts: { pretendard: fallbackFont, "noto sans cjk jp": cjkFont },
+        defaultFont: "noto sans cjk jp",
+        prescaleFactor: 1,
+        maxRenderHeight: 1440,
+        // JASSUB adds timeOffset to mediaTime; negating it delays subtitles.
+        timeOffset: -this.offset
+      });
+      this.ass = renderer;
+      await renderer.ready;
+      if (token !== this.token) return;
+      const styles = await renderer.renderer.getStyles();
+      if (token !== this.token) return;
+      this.originalStyles = styles;
+      await this.applyAppearance();
+      if (token === this.token) await this.renderPausedAss(renderer);
+    } catch (error) {
+      if (token !== this.token) return;
+      this.clear();
+      throw error;
+    }
+  }
+
+  /** Overlapping revision swaps: only the newest one may land. */
+  private revision = 0;
+  private assSwaps: Promise<void> = Promise.resolve();
+
+  /**
+   * Swap in a newer revision of the shown track without clearing the screen first (partial AI translations).
+   * Calls may overlap; whichever finishes loading, only the most recent request is applied.
+   */
+  async replace(track: SubtitleTrack) {
+    const token = this.token, revision = ++this.revision;
+    const stale = () => token !== this.token || revision !== this.revision;
+    if (track.format === "ass" && this.ass) {
+      const renderer = this.ass;
+      // libass swaps run one at a time so a slow older load can never land after a newer one.
+      const swap = this.assSwaps.catch(() => {}).then(async () => {
+        if (stale()) return;
+        await renderer.renderer.setTrackByUrl(track.url);
+        if (token !== this.token) return;
+        const styles = await renderer.renderer.getStyles();
+        if (stale()) return;
+        this.originalStyles = styles;
+        this.originalEvents = null;
+        this.styled = false;
+        if (token === this.token) await this.applyAppearance();
+      });
+      this.assSwaps = swap;
+      return swap;
+    }
+    if (track.format !== "vtt" || !this.trackEl) return this.show(track);
+    // Load the new cues hidden, then flip, so the current cue never disappears in between.
+    const el = document.createElement("track");
+    el.kind = "subtitles";
+    el.label = track.label;
+    el.srclang = track.lang ?? "";
+    el.src = track.url;
+    this.video.append(el);
+    el.track.mode = "hidden";
+    const loaded = await new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => resolve(false), 15_000);
+      el.addEventListener("load", () => { clearTimeout(timer); resolve(true); }, { once: true });
+      el.addEventListener("error", () => { clearTimeout(timer); resolve(false); }, { once: true });
+    });
+    if (stale()) { el.remove(); return; }
+    if (!loaded) { el.remove(); throw new Error("subtitle-load"); }
+    const old = this.trackEl;
+    if (!this.device) el.track.mode = "showing";
+    if (old) { old.track.mode = "disabled"; old.remove(); }
+    this.trackEl = el;
+    el.track.oncuechange = this.renderVtt;
+    this.shifted = 0;
+    this.applyVttOffset();
+  }
+
+  private lifted = false;
+  private height = 0;
+  private cueRows = new WeakMap<VTTCue, { key: string; rows: number }>();
+  private cuePositions = new WeakMap<VTTCue,{line:number|AutoKeyword;snapToLines:boolean;lineAlign:LineAlignSetting}>();
+  setHeight(percent: number) {
+    this.height = Math.max(0, Math.min(40, Number.isFinite(percent) ? percent : 0));
+    this.setLift(this.lifted);
+  }
+
+  /** Re-measure after the video moves to another window, where this window's observers no longer fire. */
+  refreshLayout() {
+    this.setLift(this.lifted);
+    if (this.ass) void Promise.resolve(this.ass.resize()).catch(() => {});
+  }
+
+  /** Raise VTT cues above the control bar while it is visible. */
+  setLift(lifted: boolean) {
+    this.lifted = lifted;
+    // The device overlay positions only active, fully wrapped blocks. Keep authored VTT
+    // coordinates intact and avoid remeasuring the entire episode on every controls toggle.
+    if (this.device) { this.renderVtt(); return; }
+    const track = this.trackEl?.track;
+    const cues = track?.cues;
+    if (!cues) return;
+    const { size, scale, background, shadow = 'original', outline = 'original' } = this.appearance;
+    const originalAppearance = (scale === undefined ? size === 'medium' : scale === 100) && background === 'original' && shadow === 'original' && outline === 'original';
+
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(this.video) : null;
+    const fontSize = parseFloat(style?.fontSize || "18") || 18;
+    const viewportHeight = this.video.videoWidth && this.video.videoHeight
+      ? Math.min(this.video.clientHeight, this.video.clientWidth * this.video.videoHeight / this.video.videoWidth)
+      : this.video.clientHeight || 360;
+    const viewportWidth = this.video.videoHeight ? viewportHeight * this.video.videoWidth / this.video.videoHeight : this.video.clientWidth || 640;
+    const step = fontSize * 1.35;
+    const paddingLines = Math.max(0, Math.round(viewportHeight * Math.max(this.height, lifted ? 15 : 0) / 100 / step));
+    // Native Chromium positions negative line numbers at the first line, and
+    // does not implement lineAlign. Include the complete wrapped block height.
+    const measure = style ? document.createElement("div") : null;
+    if (measure) {
+      measure.style.cssText = `position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;padding:0;border:0;margin:0;font:600 ${fontSize}px/${step}px "Pretendard Variable",Pretendard,"Noto Sans CJK JP",sans-serif;`;
+      document.body.append(measure);
+    }
+    try {
+      for (const cue of Array.from(cues) as VTTCue[]) {
+        if(!this.cuePositions.has(cue)) this.cuePositions.set(cue,{line:cue.line,snapToLines:cue.snapToLines,lineAlign:cue.lineAlign});
+        const original=this.cuePositions.get(cue)!;
+        const text = cue.getCueAsHTML?.().textContent ?? cue.text ?? "";
+        const width = viewportWidth * (cue.size || 100) / 100 * .95;
+        const key = `${width}:${fontSize}:${text}`;
+        const cached = this.cueRows.get(cue);
+        let rows = cached?.key === key ? cached.rows : Math.max(1, text.split("\n").length);
+        if (measure && cached?.key !== key) {
+          measure.style.width = `${width}px`;
+          measure.textContent = text;
+          rows = Math.max(rows, Math.round(measure.getBoundingClientRect().height / step));
+        }
+        this.cueRows.set(cue, {key, rows});
+        // Preserve deliberately placed/vertical cues at position zero, but keep
+        // ordinary bottom captions inside the viewport even with large fonts.
+        const managed = this.height > 0 || (!cue.vertical && original.line === "auto" && (lifted || !originalAppearance));
+        const line = managed ? -paddingLines - rows : original.line;
+        const snap = managed ? true : original.snapToLines;
+        if (cue.line === line && cue.snapToLines === snap && cached?.key === key) continue;
+        track!.removeCue(cue);
+        cue.line = line;
+        cue.snapToLines = snap;
+        cue.lineAlign = original.lineAlign;
+        track!.addCue(cue);
+      }
+    } finally { measure?.remove(); }
+    this.renderVtt();
+  }
+
+  // A new ASS worker can finish after the last paused video frame was delivered.
+  // Present that frame immediately when a corrected copy loads or a manual offset changes.
+  private async renderPausedAss(renderer: Jassub) {
+    if (this.video.paused && this.video.videoWidth && this.video.videoHeight && !this.video.seeking) {
+      await renderer.manualRender({ mediaTime: this.video.currentTime, width: this.video.videoWidth,
+        height: this.video.videoHeight, expectedDisplayTime: performance.now() }, true);
+    }
+  }
+
+  /** Shift subtitles by `seconds` (positive = show later). */
+  setOffset(seconds: number) {
+    this.offset = seconds;
+    if (this.ass && this.ass.timeOffset !== -seconds) {
+      this.ass.timeOffset = -seconds;
+      if (this.ass.renderer) void this.renderPausedAss(this.ass).catch(() => {});
+    }
+    this.applyVttOffset();
+  }
+
+  private applyVttOffset() {
+    const el = this.trackEl;
+    // The browser can expose an empty or partial cue list before the load event.
+    if (!el || el.readyState !== el.LOADED) return;
+    const cues = el.track.cues;
+    if (!cues) return;
+    const delta = this.offset - this.shifted;
+    if (delta && cues.length) {
+      for (const cue of Array.from(cues)) { cue.startTime += delta; cue.endTime += delta; }
+      this.shifted = this.offset;
+    }
+    this.setLift(this.lifted);
+  }
+
+  clear() {
+    this.token++;
+    this.trackEl?.remove();
+    this.trackEl = null;
+    this.overlay?.remove();
+    this.overlay = null;
+    for (const t of Array.from(this.video.textTracks)) t.mode = "disabled";
+    // destroy() still terminates JASSUB's worker if ready rejects.
+    if (this.ass) void Promise.resolve(this.ass.destroy()).catch(() => {});
+    this.ass = null;
+    this.originalStyles = [];
+    this.originalEvents = null;
+    this.styled = false;
+  }
+
+  destroy() {
+    this.download?.abort();
+    this.clear();
+    this.releaseSubtitleUrl();
+    this.resizeObserver?.disconnect();
+    this.videoObserver?.disconnect();
+    if (this.device) window.removeEventListener("moa:player-insets", this.onInsets);
+    if (this.insetFrame) cancelAnimationFrame(this.insetFrame);
+    document.fonts?.removeEventListener("loadingdone", this.refreshVtt);
+    for (const event of ["enterpictureinpicture", "leavepictureinpicture", "webkitbeginfullscreen", "webkitendfullscreen", "transitionend", "loadedmetadata", "resize"]) this.video.removeEventListener?.(event, this.refreshVtt);
+  }
+}

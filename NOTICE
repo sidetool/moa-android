@@ -1,0 +1,34 @@
+MOA Android
+
+Mobile port of MOA v0.1.4 (47caa58e8a91cb8f8294f5308e69fe10cdd6a27f).
+The Android port adds a local runtime, single-device storage, native media
+and source bridges, Cast playback and APK updates. Original MOA notices
+below cover the upstream distribution. See docs/THIRD-PARTY-SOURCES.md
+for Android-specific components and versions.
+
+MOA-authored code is licensed under GPL-3.0-or-later; see LICENSE.
+Third-party material keeps its original license and copyright.
+
+Suwayomi Server v2.3.2243 selected sources: MPL-2.0 and Apache-2.0.
+Copyright (C) Contributors to the Suwayomi project (MPL source headers).
+Android Open Source Project source headers include Copyright (C) 2007, 2011,
+and 2013. Apache Software Foundation material retains its original terms.
+Tachiyomi nested notice: Copyright 2015 Javier Tomás, Apache-2.0.
+Aniyomi source API at 97414446b8a95994c72dd33c41c971a89d4d25b8: Apache-2.0.
+Original full license/copyright notices are retained under LICENSES.
+
+MOA modifies video dispatch, imports/types, network limits and proxy behavior,
+Android preference compatibility, URI storage handling, coroutine imports,
+DEX conversion, runtime scheduling and optional WebView support.
+See apps/server/src/sources/extensions/NOTICE.md, docs/APK-SOURCES.md and
+THIRD_PARTY_NOTICES.md for scope, exact origins and unresolved attribution.
+
+Pretendard: OFL-1.1, Copyright Kil Hyung-jin, Reserved Font Name Pretendard.
+Lucide/Feather: ISC and MIT; full copyrights retained in LICENSES/npm.
+JASSUB, rvfc-polyfill, libass/FreeType, sharp/libvips and other native/browser
+components retain their component licenses. No user-installed extension,
+repository, video or subtitle is included by default.
+
+Optional tools bundled for Android include yt-dlp 2026.12.12 (Unlicense)
+with EJS and third-party notices, and ByeDPI ba532298de7b28cfe854aea83d061369d13ca290 (MIT).
+See LICENSES and docs/THIRD-PARTY-SOURCES.md.
